@@ -1,0 +1,26 @@
+# ===== 依赖与构建产物 =====
+frontend/node_modules/
+frontend/dist/
+backend/.venv/
+backend-java/target/
+__pycache__/
+*.pyc
+
+# ===== 密钥与本地配置（绝不入库，仓库提供 .example 模板） =====
+backend/.env
+backend-java/src/main/resources/application.yml
+
+# ===== RAG 运行时产物（sync 每 10 分钟自动重建） =====
+backend/knowledge/chroma/
+backend/knowledge/generated/
+
+# ===== 运行期数据（用户上传、静态资源） =====
+backend/uploads/
+backend/static/
+
+# ===== IDE / 系统 =====
+.idea/
+.vscode/
+*.log
+.DS_Store
+Thumbs.db
