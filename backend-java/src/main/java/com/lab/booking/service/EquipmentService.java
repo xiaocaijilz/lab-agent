@@ -53,6 +53,11 @@ public class EquipmentService {
         if (lab == null) {
             throw new BusinessException(404, "实验室不存在");
         }
+        // 设备数量 ≤ 实验室容量：库存高于房间物理容量没有意义
+        //（预约侧的聚合容量规则也依赖这条数据约束）
+        if (data.quantity() > lab.getCapacity()) {
+            throw new BusinessException(400, "设备数量不能超过实验室容量（" + lab.getCapacity() + " 台）");
+        }
 
         // status 请求体里没有：新建一律正常（1）。equipment 表无唯一约束，查重不需要
         Equipment equip = new Equipment();
@@ -90,6 +95,14 @@ public class EquipmentService {
                             .eq(Booking::getEquipmentId, equipId)) > 0) {
                 throw new BusinessException(400, "该设备已有预约记录，暂不可更换所属实验室");
             }
+        }
+
+        // 设备数量 ≤ 实验室容量：数量或所属实验室任一变化都按目标实验室重新校验
+        //（换到更小的实验室时，带上旧的超标库存一起拦）
+        Lab targetLab = labMapper.selectById(data.labId() != null ? data.labId() : equip.getLabId());
+        int newQuantity = data.quantity() != null ? data.quantity() : equip.getQuantity();
+        if (newQuantity > targetLab.getCapacity()) {
+            throw new BusinessException(400, "设备数量不能超过实验室容量（" + targetLab.getCapacity() + " 台）");
         }
 
         LambdaUpdateWrapper<Equipment> uw = new LambdaUpdateWrapper<Equipment>()

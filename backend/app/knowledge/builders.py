@@ -22,7 +22,7 @@ from app.models import Equipment, Lab
 logger = logging.getLogger(__name__)
 
 # 文档结构版本：生成格式变了就 bump 一下，指纹跟着变，触发全量重建
-SCHEMA_VERSION = "v4"
+SCHEMA_VERSION = "v5"
 
 MANUAL_DIR = KNOWLEDGE_DIR / "manual"
 GENERATED_DIR = KNOWLEDGE_DIR / "generated"

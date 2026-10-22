@@ -57,8 +57,8 @@
       </el-form-item>
       <el-form-item label=" ">
         <span style="font-size: 12px; color: #909399">
-          开放时间 {{ target.openTime }} - {{ target.closeTime }}，
-          时段需在该范围内且不与已约时段冲突
+          开放时间 {{ target.openTime }} - {{ target.closeTime }}，时段需在该范围内；
+          整间与设备互斥，同一时段本人仅可预约一条
         </span>
       </el-form-item>
     </el-form>

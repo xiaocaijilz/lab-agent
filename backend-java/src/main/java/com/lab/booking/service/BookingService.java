@@ -28,8 +28,13 @@ import java.time.format.DateTimeFormatter;
  * 预约业务逻辑，1:1 对齐 services/booking.py（错误文案逐字一致、校验顺序一致）。
  * 五态：0=已取消，1=待审核，2=已通过，3=已拒绝，4=已过期。
  * 时段占用只认 1/2；冲突判断是半开区间（start < newEnd AND end > newStart，
- * 首尾相接不冲突）；实验室预约只和同实验室的实验室预约比，设备预约只和
- * 同设备的预约比——两个维度互不冲突。
+ * 首尾相接不冲突）。冲突矩阵（createBooking 内按序）：
+ *   a. 用户级：同一用户同时段只能有一条有效预约（一人一时段一单）；
+ *   b. 实验室预约=整间借用：同实验室整间重叠互斥，且实验室内有设备预约时
+ *      不可整间（实验室↔设备双向互斥，房间要么整间借用要么开放给设备预约者）；
+ *   c. 设备预约=按库存扣减：同设备重叠条数 < quantity；同实验室设备预约总数
+ *      （跨设备合计）≤ 实验室容量（设备使用者在房间内）；实验室被整间预约时不可约设备。
+ * 所有判断先查后插、无锁——并发竞态（超卖）由后续防超卖改造处理。
  * 惰性过期只在 create / my / admin-list / approve / reject 五个入口调用（cancel 不调）。
  */
 @Service
@@ -101,21 +106,75 @@ public class BookingService {
                     "预约时段不在实验室开放时间内（" + lab.getOpenTime() + " - " + lab.getCloseTime() + "）");
         }
 
-        // 4. 同维度时段冲突：只和 status 1/2（待审核/已通过）比——待审核先占着
-        // 时段防止被约两次；已取消/已拒绝/已过期的不占。
-        // 实验室预约（equipment_id IS NULL）只和同实验室的实验室预约比；
-        // 设备预约只和同设备的预约比（设备只属一间实验室，无需再比 lab_id）
+        // 4. 冲突矩阵（全部只和 status 1/2 比——待审核先占着时段；已取消/已拒绝/
+        // 已过期的不占）。先查后插、无锁，并发竞态由后续防超卖改造处理。
         boolean labBooking = data.equipmentId() == null;
-        LambdaQueryWrapper<Booking> cw = new LambdaQueryWrapper<Booking>()
+
+        // a. 用户级：一人一时段一单。最先查——重复提交时这条提示最可读
+        //（同设备"已约满"可能正是自己那条占的）
+        if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getUserId, user.getId())
                 .eq(Booking::getBookDate, data.bookDate())
                 .in(Booking::getStatus, 1, 2)
                 .lt(Booking::getStartTime, data.endTime())
-                .gt(Booking::getEndTime, data.startTime())
-                .eq(labBooking, Booking::getLabId, data.labId())
-                .isNull(labBooking, Booking::getEquipmentId)
-                .eq(!labBooking, Booking::getEquipmentId, data.equipmentId());
-        if (bookingMapper.selectCount(cw) > 0) {
-            throw new BusinessException(400, "该时段已被预约，请换一个时间段");
+                .gt(Booking::getEndTime, data.startTime())) > 0) {
+            throw new BusinessException(400, "同一时段只能有一条有效预约，请先取消原预约或更换时间");
+        }
+
+        if (labBooking) {
+            // b. 实验室预约=整间借用：同实验室整间重叠互斥
+            if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                    .eq(Booking::getBookDate, data.bookDate())
+                    .in(Booking::getStatus, 1, 2)
+                    .lt(Booking::getStartTime, data.endTime())
+                    .gt(Booking::getEndTime, data.startTime())
+                    .eq(Booking::getLabId, data.labId())
+                    .isNull(Booking::getEquipmentId)) > 0) {
+                throw new BusinessException(400, "该时段已被预约，请换一个时间段");
+            }
+            // 实验室↔设备双向互斥：实验室内有设备预约时不可整间借用
+            if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                    .eq(Booking::getBookDate, data.bookDate())
+                    .in(Booking::getStatus, 1, 2)
+                    .lt(Booking::getStartTime, data.endTime())
+                    .gt(Booking::getEndTime, data.startTime())
+                    .eq(Booking::getLabId, data.labId())
+                    .isNotNull(Booking::getEquipmentId)) > 0) {
+                throw new BusinessException(400, "该时段实验室内有设备已被预约，无法整间预约");
+            }
+        } else {
+            // c. 设备预约=按库存扣减，三条按序
+            // c1. 单台库存：同设备重叠条数 < quantity
+            long equCount = bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                    .eq(Booking::getBookDate, data.bookDate())
+                    .in(Booking::getStatus, 1, 2)
+                    .lt(Booking::getStartTime, data.endTime())
+                    .gt(Booking::getEndTime, data.startTime())
+                    .eq(Booking::getEquipmentId, data.equipmentId()));
+            if (equCount >= equipment.getQuantity()) {
+                throw new BusinessException(400, "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台）");
+            }
+            // c2. 聚合容量：同实验室设备预约总数（跨设备合计）≤ 实验室容量
+            long labEquCount = bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                    .eq(Booking::getBookDate, data.bookDate())
+                    .in(Booking::getStatus, 1, 2)
+                    .lt(Booking::getStartTime, data.endTime())
+                    .gt(Booking::getEndTime, data.startTime())
+                    .eq(Booking::getLabId, data.labId())
+                    .isNotNull(Booking::getEquipmentId));
+            if (labEquCount + 1 > lab.getCapacity()) {
+                throw new BusinessException(400, "该时段实验室可容纳人数已满（容量 " + lab.getCapacity() + " 人）");
+            }
+            // c3. 实验室↔设备双向互斥：实验室被整间预约时不可约设备
+            if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                    .eq(Booking::getBookDate, data.bookDate())
+                    .in(Booking::getStatus, 1, 2)
+                    .lt(Booking::getStartTime, data.endTime())
+                    .gt(Booking::getEndTime, data.startTime())
+                    .eq(Booking::getLabId, data.labId())
+                    .isNull(Booking::getEquipmentId)) > 0) {
+                throw new BusinessException(400, "该时段实验室已被整间预约，无法预约其中的设备");
+            }
         }
 
         // 新预约一律待审核（1）
