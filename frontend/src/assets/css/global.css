@@ -1,0 +1,51 @@
+/* 全局样式重置：去除默认样式 */
+
+* {
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+}
+
+/* body 全局默认字体、字号、文字颜色和背景色 */
+body {
+  font-family:
+    'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', '微软雅黑',
+    Arial, sans-serif;
+  font-size: 14px;
+  color: #303133;
+  background-color: #f5f7fa;
+}
+
+/* 标题：去除默认上下边距 */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+}
+
+/* 列表：去掉圆点/序号和缩进 */
+ul,
+ol {
+  list-style: none;
+}
+
+/* 链接：去掉下划线和默认蓝色 */
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* 图片：去除内联元素的底部空隙，并限制最大宽度 */
+img {
+  display: block;
+  max-width: 100%;
+}
