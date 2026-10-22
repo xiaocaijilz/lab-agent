@@ -1,0 +1,56 @@
+"""AI 对话助手接口：POST /api/chat（登录即可用，流式返回）
+
+和别的接口不一样的地方：成功响应不是统一 JSON 格式，而是
+text/event-stream 流（回答逐字推给前端）。两类失败仍走统一 JSON 格式：
+    1. 后端还没配 LLM_API_KEY → 503（在开流之前判断，还能返回普通 JSON）
+    2. 未登录 / 参数不合法 → 401 / 422（由 get_current_user 依赖和全局异常处理器负责）
+流开始之后才发生的失败（key 错误、超时、断网）以 SSE error 事件通知前端，
+见 services/chat.py。前端靠响应头 content-type 区分这两条路（api/chat.js）。
+"""
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+
+from app.common.response import ErrorResponse, error
+from app.config import LLM_API_KEY
+from app.dependencies.auth import get_current_user
+from app.models import User
+from app.schemas import ChatRequest
+from app.services import chat as chat_service
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+@router.post(
+    "",
+    responses={
+        401: {"model": ErrorResponse, "description": "未登录 / token 无效或过期"},
+        422: {"model": ErrorResponse, "description": "请求参数不符合要求（历史消息超过 20 条等）"},
+        503: {"model": ErrorResponse, "description": "后端未配置 LLM_API_KEY"},
+    },
+)
+async def chat(
+    data: ChatRequest,
+    user: User = Depends(get_current_user),
+):
+    """AI 对话（POST /api/chat）
+
+    权限：登录即可（get_current_user）——学生和管理员都能用，user 参数
+    和别的接口一样是"挂权限依赖"的载体，函数体里用不上。
+
+    返回：text/event-stream 流，事件协议见 services/chat.py 模块注释。
+    """
+    # 未配 key 时在开流之前挡掉：这里还能用全站统一的 JSON 错误格式。
+    # 为什么不在 config.py 里 import 时报错？那样后端会直接启动失败，
+    # 而 key 是用户后填的——宁可接口返回明确的提示，也别让系统挂掉。
+    if not LLM_API_KEY:
+        return error("AI 助手未配置：请在 backend/.env 填写 LLM_API_KEY 后重启后端", code=503)
+
+    # 前端的 fetch 流式解析不会因为这两行头失败，但加上没坏处：
+    #   no-cache            → 防止中间层把"流"缓存成"一次性响应"
+    #   X-Accel-Buffering   → 将来套 nginx 时告诉它别缓冲这个接口（本地无效）
+    return StreamingResponse(
+        chat_service.stream_chat(data.messages),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

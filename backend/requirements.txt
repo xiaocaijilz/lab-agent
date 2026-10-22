@@ -1,0 +1,57 @@
+# -*- coding: utf-8 -*-
+# ↑ 这一行是给 pip 看的：告诉它"本文件是 UTF-8 编码"。
+#   中文 Windows 上 pip 默认按 GBK 读文件，不写这行，下面的中文注释会直接报
+#   UnicodeDecodeError: 'gbk' codec can't decode byte ...
+
+# Web 框架：用来写接口的
+fastapi
+
+# ASGI 服务器：真正把 FastAPI 应用跑起来的进程
+# [standard] 是可选加强包，附带热重载（改代码自动重启）、WebSocket 等
+uvicorn[standard]
+
+# ORM：用 Python 类的方式操作数据库，不用手写 SQL
+sqlalchemy
+
+# MySQL 驱动：SQLAlchemy 连 MySQL 时底层靠它通信
+# 选 pymysql（纯 Python 实现）是因为它在 Windows 上不需要编译器，装起来最省事
+pymysql
+
+# MySQL 8 默认的密码认证方式（caching_sha2_password）需要它
+# 目前你本机是 MySQL 5.7，暂时用不到；但以后换 8.0 就用得上，不装会报
+# "cryptography package is required for sha256_password or caching_sha2_password"
+cryptography
+
+# 读取 .env 文件用的（数据库密码写在这里，不进代码）
+# 它本来是 uvicorn[standard] 顺带装上的，但既然代码直接 import 它了，就该显式写进来
+python-dotenv
+
+# JWT：登录成功后签发 token 用的。
+# token 是一串带签名的字符串，装着"谁、什么角色、何时过期"，
+# 前端每次请求带上它，后端不查库就能验明身份（密码只在登录时用一次）
+pyjwt
+
+# 密码哈希：把明文密码变成不可逆的哈希串存库（app/auth.py 用）。
+# 好处是数据库泄露时攻击者拿不到原密码，只能靠暴力穷举慢慢试
+bcrypt
+
+# multipart 表单解析：上传接口用 UploadFile 接收文件，FastAPI 靠它解析
+# multipart/form-data 请求体。不装的话，一调上传接口就报
+# "Form data requires python-multipart to be installed"
+python-multipart
+
+# 测试用：TestClient 能模拟发 HTTP 请求测接口，不用真的起服务、开浏览器
+httpx
+
+# ========== RAG 知识库（检索增强）==========
+# PyTorch：向量模型运行在它上面。PyPI 的 Windows 轮子就是 CPU 版
+# （下载约 200MB / 装完约 2.4GB），无需编译器、无需 CUDA
+torch==2.6.0
+
+# 本地中文向量模型（BAAI/bge-small-zh-v1.5）：把中文文本转成向量。
+# DeepSeek 没有 embedding 接口，所以向量化走本地模型，不花 API 钱
+sentence-transformers==5.7.0
+
+# 向量数据库：嵌入式模式（进程内 + 本地 SQLite 持久化，不用单独起服务）。
+# 要求 sqlite3 >= 3.35（本 venv 是 Python 3.12.4，自带 SQLite 3.45.3，满足）
+chromadb==1.5.9
