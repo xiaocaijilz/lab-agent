@@ -137,15 +137,15 @@ def main():
         for e in equips:
             eq_by_lab.setdefault(e["lab_id"], []).append(e)
 
-        # lab24：容量 24 优先，需 ≥2 台库存 ≥12 的设备、窗口 ≥ 7 小时
+        # lab24：容量接近 24 优先，需 ≥2 台库存 ≥12 的设备、窗口 ≥ 7 小时
         lab24 = None
         for lab in sorted(labs, key=lambda l: abs(l["capacity"] - 24)):
             eqs = eq_by_lab.get(lab["id"], [])
             big = sorted((e for e in eqs if e["quantity"] >= 12),
                          key=lambda x: -x["quantity"])
-            # 两台设备的可填数（库存-1 各）要凑得出 24 条，否则到不了聚合容量边界
+            # 两台设备的可填数（库存-1 各）要凑得出"容量"条预约，否则到不了聚合容量边界
             if (lab["capacity"] >= 20 and len(big) >= 2
-                    and big[0]["quantity"] + big[1]["quantity"] >= 26
+                    and big[0]["quantity"] + big[1]["quantity"] >= lab["capacity"] + 2
                     and len(slots(lab)) >= 7):
                 lab24 = lab
                 equ_x, equ_y = big[0], big[1]
@@ -241,13 +241,15 @@ def main():
 
         # ========== 3. 聚合容量：lab24 设备预约合计 ≤ 容量 ==========
         if lab24:
-            print("\n[3] 聚合容量（%s，容量 %d）" % (lab24["name"], lab24["capacity"]))
+            cap = lab24["capacity"]
+            print("\n[3] 聚合容量（%s，容量 %d）" % (lab24["name"], cap))
             u = q + 1
-            # 每台设备的填充数必须 < 自身库存（否则先撞 c1 已约满，到不了 c2 聚合容量）
-            n_x = min(12, equ_x["quantity"] - 1)
-            n_y = min(24 - n_x, equ_y["quantity"] - 1)
-            n_x = 24 - n_y
-            if n_x + n_y >= 24:
+            # 每台设备的填充数必须 < 自身库存（否则先撞 c1 已约满，到不了 c2 聚合容量），
+            # 两台合计恰好填到 cap 条，第 cap+1 条撞聚合容量
+            n_x = min(cap // 2, equ_x["quantity"] - 1)
+            n_y = min(cap - n_x, equ_y["quantity"] - 1)
+            n_x = cap - n_y
+            if n_x + n_y >= cap:
                 for i in range(n_x):
                     expect_ok(tokens[u + i], lab24["id"], equ_x["id"], d_tomorrow, *s24[3],
                               f"equX 第 {i + 1} 条 → 200")
@@ -255,11 +257,11 @@ def main():
                     expect_ok(tokens[u + n_x + i], lab24["id"], equ_y["id"], d_tomorrow, *s24[3],
                               f"equY 第 {i + 1} 条 → 200")
             else:
-                skip("聚合容量填满 24 条", "两台设备可填数合计不足 24")
-            expect_fail(tokens[u + 24], lab24["id"], equ_x["id"], d_tomorrow, *s24[3],
-                        "合计 24 条后第 25 条 → 400 容量已满",
-                        f"可容纳人数已满（容量 {lab24['capacity']} 人）")
-            last_item3_user = u + 24
+                skip("聚合容量填满", "两台设备可填数合计不足容量")
+            expect_fail(tokens[u + cap], lab24["id"], equ_x["id"], d_tomorrow, *s24[3],
+                        f"合计 {cap} 条后第 {cap + 1} 条 → 400 容量已满",
+                        f"可容纳人数已满（容量 {cap} 人）")
+            last_item3_user = u + cap
         else:
             last_item3_user = q
 
