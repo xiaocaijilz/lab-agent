@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lab.booking.mapper.BookingMapper">
+
+    <!-- 我的预约分页：JOIN lab 取实验室名称/位置；LEFT JOIN equipment 取设备名称
+         （实验室预约行 equipment_id 为 NULL，JOIN 不上设备，左连接保留行，
+         equipment_name 为 NULL——服务层补空串，对齐 Python _to_out 的 "or ''"）。 -->
+    <select id="selectPageMy" resultType="com.lab.booking.dto.response.BookingOut">
+        SELECT b.id, b.lab_id,
+               l.name AS lab_name, l.location AS lab_location,
+               b.equipment_id, e.name AS equipment_name,
+               b.book_date, b.start_time, b.end_time, b.remark, b.status, b.create_time
+        FROM booking b
+        JOIN lab l ON b.lab_id = l.id
+        LEFT JOIN equipment e ON b.equipment_id = e.id
+        WHERE b.user_id = #{userId}
+        ORDER BY b.create_time DESC, b.id DESC
+    </select>
+
+    <!-- 管理员预约分页：比 selectPageMy 多 JOIN user 取预约人姓名（user_id NOT NULL，INNER JOIN 安全）；
+         可选 status 等值筛选（0~4，不传=全部）。 -->
+    <select id="selectPageAdmin" resultType="com.lab.booking.dto.response.BookingAdminOut">
+        SELECT b.id, b.lab_id,
+               l.name AS lab_name, l.location AS lab_location,
+               b.equipment_id, e.name AS equipment_name,
+               b.book_date, b.start_time, b.end_time, b.remark, b.status, b.create_time,
+               u.name AS user_name
+        FROM booking b
+        JOIN lab l ON b.lab_id = l.id
+        LEFT JOIN equipment e ON b.equipment_id = e.id
+        JOIN `user` u ON b.user_id = u.id
+        <where>
+            <if test="status != null">
+                AND b.status = #{status}
+            </if>
+        </where>
+        ORDER BY b.create_time DESC, b.id DESC
+    </select>
+</mapper>

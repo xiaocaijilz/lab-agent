@@ -1,0 +1,157 @@
+package com.lab.booking.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lab.booking.common.BusinessException;
+import com.lab.booking.common.Result;
+import com.lab.booking.dto.request.EquipmentCreateRequest;
+import com.lab.booking.dto.request.EquipmentUpdateRequest;
+import com.lab.booking.dto.response.EquipmentOut;
+import com.lab.booking.dto.response.PageData;
+import com.lab.booking.entity.Booking;
+import com.lab.booking.entity.Equipment;
+import com.lab.booking.entity.Lab;
+import com.lab.booking.mapper.BookingMapper;
+import com.lab.booking.mapper.EquipmentMapper;
+import com.lab.booking.mapper.LabMapper;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+// import java.util.List;
+
+/**
+ * 设备业务逻辑，1:1 对齐 services/equipment.py（错误文案逐字一致）。
+ * 列表的 JOIN 分页在 EquipmentMapper.xml（一次查询同时拿到列表行 + 实验室信息）。
+ */
+@Service
+public class EquipmentService {
+
+    private final EquipmentMapper equipmentMapper;
+    private final LabMapper labMapper;
+    private final BookingMapper bookingMapper;
+
+    public EquipmentService(EquipmentMapper equipmentMapper, LabMapper labMapper, BookingMapper bookingMapper) {
+        this.equipmentMapper = equipmentMapper;
+        this.labMapper = labMapper;
+        this.bookingMapper = bookingMapper;
+    }
+
+    public Result<PageData<EquipmentOut>> listEquipment(long page, long pageSize,
+            String keyword, Long labId) {
+        String kw = keyword == null ? "" : keyword.strip();
+        IPage<EquipmentOut> p = equipmentMapper.selectPageWithLab(
+                new Page<>(page, pageSize), labId, kw.isEmpty() ? null : kw);
+        return Result.success(new PageData<>(p.getTotal(), p.getRecords()));
+    }
+
+    public Result<EquipmentOut> createEquipment(EquipmentCreateRequest data) {
+        // 外键 lab_id：不查的话，落库时 MySQL 外键约束会把"实验室不存在"变成
+        // IntegrityError（500），提前查掉转成友好的 404
+        Lab lab = labMapper.selectById(data.labId());
+        if (lab == null) {
+            throw new BusinessException(404, "实验室不存在");
+        }
+
+        // status 请求体里没有：新建一律正常（1）。equipment 表无唯一约束，查重不需要
+        Equipment equip = new Equipment();
+        equip.setLabId(data.labId());
+        equip.setName(data.name());
+        equip.setSpec(data.spec());
+        equip.setQuantity(data.quantity());
+        equip.setDescription(data.description());
+        equip.setImg(data.img());
+        equip.setStatus(1);
+        equipmentMapper.insert(equip);
+        return Result.success(toOut(equip, lab));
+    }
+
+    public Result<EquipmentOut> updateEquipment(Long equipId, EquipmentUpdateRequest data) {
+        Equipment equip = equipmentMapper.selectById(equipId);
+        if (equip == null) {
+            throw new BusinessException(404, "设备不存在或已被删除");
+        }
+
+        // 状态的合法值校验（schema 只限制了类型，取值在服务层把关）
+        if (data.status() != null && data.status() != 0 && data.status() != 1) {
+            throw new BusinessException(400, "状态不合法");
+        }
+
+        // 改了所属实验室：新实验室必须存在（404）；已有预约记录时不允许换——
+        // 预约行存的是预约当时的 lab_id，设备挪走后历史预约里显示的实验室
+        // 会和设备实际所属对不上
+        if (data.labId() != null) {
+            if (labMapper.selectById(data.labId()) == null) {
+                throw new BusinessException(404, "实验室不存在");
+            }
+            if (!data.labId().equals(equip.getLabId())
+                    && bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                            .eq(Booking::getEquipmentId, equipId)) > 0) {
+                throw new BusinessException(400, "该设备已有预约记录，暂不可更换所属实验室");
+            }
+        }
+
+        LambdaUpdateWrapper<Equipment> uw = new LambdaUpdateWrapper<Equipment>()
+                .eq(Equipment::getId, equipId)
+                .set(Equipment::getUpdateTime, LocalDateTime.now());
+        if (data.labId() != null) {
+            uw.set(Equipment::getLabId, data.labId());
+        }
+        if (data.name() != null) {
+            uw.set(Equipment::getName, data.name());
+        }
+        if (data.spec() != null) {
+            uw.set(Equipment::getSpec, data.spec());
+        }
+        if (data.quantity() != null) {
+            uw.set(Equipment::getQuantity, data.quantity());
+        }
+        if (data.status() != null) {
+            uw.set(Equipment::getStatus, data.status());
+        }
+        // description / img："传了字段就以传的值为准"，空串 = 清空（写回 null）
+        if (data.description() != null) {
+            uw.set(Equipment::getDescription, data.description().isEmpty() ? null : data.description());
+        }
+        if (data.img() != null) {
+            uw.set(Equipment::getImg, data.img().isEmpty() ? null : data.img());
+        }
+        equipmentMapper.update(null, uw);
+
+        // 回填实验室信息：上面刚校验过 lab 存在，这里查不到的空值兜底对齐 Python
+        Equipment fresh = equipmentMapper.selectById(equipId);
+        return Result.success(toOut(fresh, labMapper.selectById(fresh.getLabId())));
+    }
+
+    public Result<Void> deleteEquipment(Long equipId) {
+        Equipment equip = equipmentMapper.selectById(equipId);
+        if (equip == null) {
+            throw new BusinessException(404, "设备不存在或已被删除");
+        }
+
+        // 预约可以挂在设备上（booking.equipment_id 外键，RESTRICT）：删有预约记录的
+        // 设备会被 MySQL 挡下（500），先查一遍给友好的 400。查的是"有没有预约记录"
+        // 而不是"有没有生效预约"——已取消的预约行也占着外键引用，一样会挡住删除
+        if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getEquipmentId, equipId)) > 0) {
+            throw new BusinessException(400, "该设备已有预约记录，暂不可删除");
+        }
+
+        equipmentMapper.deleteById(equipId);
+        return Result.success();
+    }
+
+    static EquipmentOut toOut(Equipment equip, Lab lab) {
+        // lab 传 null 时填空值——防御性兜底（lab_id 是外键且刚校验过存在，正常不可能为 None）
+        return new EquipmentOut(
+                equip.getId(), equip.getLabId(),
+                lab != null ? lab.getName() : "",
+                lab != null ? lab.getLocation() : "",
+                lab != null ? lab.getCapacity() : 0,
+                lab != null ? lab.getOpenTime() : "",
+                lab != null ? lab.getCloseTime() : "",
+                equip.getName(), equip.getSpec(), equip.getQuantity(),
+                equip.getDescription(), equip.getImg(), equip.getStatus(), equip.getCreateTime());
+    }
+}

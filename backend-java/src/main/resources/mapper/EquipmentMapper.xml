@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lab.booking.mapper.EquipmentMapper">
+
+    <!-- 设备分页列表：INNER JOIN lab 一次带出实验室信息（lab_id 外键 NOT NULL，JOIN 安全；
+         count 查询由 PaginationInnerInterceptor 自动派生，JOIN 1:1 不改变行数）。
+         lab_id 等值过滤 + keyword 四列 OR LIKE（设备名/规格/说明/实验室名），AND 关系。
+         resultType 直接映射 EquipmentOut（POJO），列别名 → map-underscore-to-camel-case 落 camelCase。 -->
+    <select id="selectPageWithLab" resultType="com.lab.booking.dto.response.EquipmentOut">
+        SELECT e.id, e.lab_id,
+               l.name AS lab_name, l.location AS lab_location, l.capacity AS lab_capacity,
+               l.open_time AS lab_open_time, l.close_time AS lab_close_time,
+               e.name, e.spec, e.quantity, e.description, e.img, e.status, e.create_time
+        FROM equipment e
+        JOIN lab l ON e.lab_id = l.id
+        <where>
+            <if test="labId != null">
+                AND e.lab_id = #{labId}
+            </if>
+            <if test="kw != null and kw != ''">
+                AND (e.name LIKE CONCAT('%', #{kw}, '%')
+                     OR e.spec LIKE CONCAT('%', #{kw}, '%')
+                     OR e.description LIKE CONCAT('%', #{kw}, '%')
+                     OR l.name LIKE CONCAT('%', #{kw}, '%'))
+            </if>
+        </where>
+        ORDER BY e.create_time DESC, e.id DESC
+    </select>
+</mapper>
