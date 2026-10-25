@@ -27,4 +27,18 @@
         </where>
         ORDER BY e.create_time DESC, e.id DESC
     </select>
+
+    <!-- ④ 缓存热路径：无 keyword 的列表请求改为"缓存整张 JOIN 表 + Java 侧
+         labId 过滤/分页"（设备+实验室全表几十行，翻页成本远低于重复 JOIN 的
+         数据库开销）。查询列与排序必须和分页版逐字一致，保证缓存路径与
+         数据库路径返回的字节完全对齐。 -->
+    <select id="selectAllWithLab" resultType="com.lab.booking.dto.response.EquipmentOut">
+        SELECT e.id, e.lab_id,
+               l.name AS lab_name, l.location AS lab_location, l.capacity AS lab_capacity,
+               l.open_time AS lab_open_time, l.close_time AS lab_close_time,
+               e.name, e.spec, e.quantity, e.description, e.img, e.status, e.create_time
+        FROM equipment e
+        JOIN lab l ON e.lab_id = l.id
+        ORDER BY e.create_time DESC, e.id DESC
+    </select>
 </mapper>

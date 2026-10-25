@@ -60,3 +60,7 @@ app:
       per-minute: 10         # 每分钟最多 10 次（防循环/脚本刷爆 DeepSeek 配额）
       per-day: 100           # 每天最多 100 次（预算保护）
       admin-exempt: true     # 管理员（role=admin）免限流
+  cache:
+    lab-ttl-seconds: 600     # 实验室缓存 TTL（列表/选项/详情共用；AppCache 再叠 ±20% 随机抖动防雪崩）
+    equip-ttl-seconds: 600   # 设备列表缓存 TTL（缓存整张 JOIN 表 + Java 过滤/分页）
+    empty-ttl-seconds: 60    # 空值标记 TTL（穿透防护）：查无此数据缓存 60s，新建数据最多 60s 后可见

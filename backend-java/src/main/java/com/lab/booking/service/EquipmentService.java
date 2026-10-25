@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lab.booking.common.AppCache;
 import com.lab.booking.common.BusinessException;
+import com.lab.booking.common.CacheKeys;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.EquipmentCreateRequest;
 import com.lab.booking.dto.request.EquipmentUpdateRequest;
@@ -16,14 +18,19 @@ import com.lab.booking.entity.Lab;
 import com.lab.booking.mapper.BookingMapper;
 import com.lab.booking.mapper.EquipmentMapper;
 import com.lab.booking.mapper.LabMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
-// import java.util.List;
+import java.util.List;
 
 /**
  * 设备业务逻辑，1:1 对齐 services/equipment.py（错误文案逐字一致）。
  * 列表的 JOIN 分页在 EquipmentMapper.xml（一次查询同时拿到列表行 + 实验室信息）。
+ * ④ 缓存：无 keyword 的列表走 AppCache——缓存整张 JOIN 表，labId 过滤 + 分页
+ * 在 Java 侧做（全表几十行，翻页成本远低于重复 JOIN）；keyword 查询带 LIKE
+ * 语义，留在数据库。写操作删 key 失效。
  */
 @Service
 public class EquipmentService {
@@ -31,16 +38,34 @@ public class EquipmentService {
     private final EquipmentMapper equipmentMapper;
     private final LabMapper labMapper;
     private final BookingMapper bookingMapper;
+    private final AppCache appCache;
+    private final Duration equipTtl;
 
-    public EquipmentService(EquipmentMapper equipmentMapper, LabMapper labMapper, BookingMapper bookingMapper) {
+    public EquipmentService(EquipmentMapper equipmentMapper, LabMapper labMapper,
+                            BookingMapper bookingMapper, AppCache appCache,
+                            @Value("${app.cache.equip-ttl-seconds:600}") long equipTtlSeconds) {
         this.equipmentMapper = equipmentMapper;
         this.labMapper = labMapper;
         this.bookingMapper = bookingMapper;
+        this.appCache = appCache;
+        this.equipTtl = Duration.ofSeconds(equipTtlSeconds);
     }
 
     public Result<PageData<EquipmentOut>> listEquipment(long page, long pageSize,
             String keyword, Long labId) {
         String kw = keyword == null ? "" : keyword.strip();
+        if (kw.isEmpty()) {
+            // ④ 缓存热路径：无 keyword 时缓存整张 JOIN 表（selectAllWithLab 的
+            // 查询列/排序与分页版逐字一致，字节对齐），labId 过滤 + 分页在 Java
+            // 侧做，与 SQL WHERE lab_id + LIMIT 语义一致
+            List<EquipmentOut> all = appCache.getOrLoadList(CacheKeys.EQUIP_ALL, equipTtl,
+                    equipmentMapper::selectAllWithLab, EquipmentOut.class);
+            List<EquipmentOut> filtered = labId == null ? all
+                    : all.stream().filter(e -> labId.equals(e.getLabId())).toList();
+            return Result.success(PageData.of(filtered, page, pageSize));
+        }
+
+        // keyword 查询：LIKE 语义（四列 OR、%/_ 通配符）留在数据库，不进缓存
         IPage<EquipmentOut> p = equipmentMapper.selectPageWithLab(
                 new Page<>(page, pageSize), labId, kw.isEmpty() ? null : kw);
         return Result.success(new PageData<>(p.getTotal(), p.getRecords()));
@@ -69,6 +94,8 @@ public class EquipmentService {
         equip.setImg(data.img());
         equip.setStatus(1);
         equipmentMapper.insert(equip);
+        // 失效设备列表缓存：下次读回源重建（实验室缓存不含设备字段，无需失效）
+        appCache.invalidate(CacheKeys.EQUIP_ALL);
         return Result.success(toOut(equip, lab));
     }
 
@@ -132,6 +159,8 @@ public class EquipmentService {
         }
         equipmentMapper.update(null, uw);
 
+        // 失效设备列表缓存（改字段/换实验室都影响列表行与内嵌的 lab_* 字段）
+        appCache.invalidate(CacheKeys.EQUIP_ALL);
         // 回填实验室信息：上面刚校验过 lab 存在，这里查不到的空值兜底对齐 Python
         Equipment fresh = equipmentMapper.selectById(equipId);
         return Result.success(toOut(fresh, labMapper.selectById(fresh.getLabId())));
@@ -152,6 +181,7 @@ public class EquipmentService {
         }
 
         equipmentMapper.deleteById(equipId);
+        appCache.invalidate(CacheKeys.EQUIP_ALL);
         return Result.success();
     }
 

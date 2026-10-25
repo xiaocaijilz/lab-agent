@@ -6,9 +6,11 @@ import com.lab.booking.dto.response.EquipmentOut;
 import com.lab.booking.entity.Equipment;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 /**
  * 设备表 Mapper。分页列表带实验室信息（lab_* 五字段），JOIN 查询见
- * resources/mapper/EquipmentMapper.xml 的 selectPageWithLab。
+ * resources/mapper/EquipmentMapper.xml 的 selectPageWithLab / selectAllWithLab。
  */
 public interface EquipmentMapper extends BaseMapper<Equipment> {
 
@@ -16,4 +18,7 @@ public interface EquipmentMapper extends BaseMapper<Equipment> {
     IPage<EquipmentOut> selectPageWithLab(IPage<?> page,
                                           @Param("labId") Long labId,
                                           @Param("kw") String kw);
+
+    /** 设备全量列表（无分页无过滤）：④ 缓存热路径整表缓存用，排序与分页版一致 */
+    List<EquipmentOut> selectAllWithLab();
 }
