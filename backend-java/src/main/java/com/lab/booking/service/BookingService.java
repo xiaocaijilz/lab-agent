@@ -8,6 +8,7 @@ import com.lab.booking.common.BookingLock;
 import com.lab.booking.common.BusinessException;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.BookingCreateRequest;
+import com.lab.booking.dto.response.AvailabilityOut;
 import com.lab.booking.dto.response.BookingAdminOut;
 import com.lab.booking.dto.response.BookingOut;
 import com.lab.booking.dto.response.PageData;
@@ -126,67 +127,33 @@ public class BookingService {
         bookingLock.withLocks(user.getId(), data.labId(), data.bookDate().toString(), () -> {
             // a. 用户级：一人一时段一单。最先查——重复提交时这条提示最可读
             //（同设备"已约满"可能正是自己那条占的）
-            if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                    .eq(Booking::getUserId, user.getId())
-                    .eq(Booking::getBookDate, data.bookDate())
-                    .in(Booking::getStatus, 1, 2)
-                    .lt(Booking::getStartTime, data.endTime())
-                    .gt(Booking::getEndTime, data.startTime())) > 0) {
+            if (countUserOverlap(user.getId(), data.bookDate(), data.startTime(), data.endTime()) > 0) {
                 throw new BusinessException(400, "同一时段只能有一条有效预约，请先取消原预约或更换时间");
             }
 
             if (labBooking) {
                 // b. 实验室预约=整间借用：同实验室整间重叠互斥
-                if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                        .eq(Booking::getBookDate, data.bookDate())
-                        .in(Booking::getStatus, 1, 2)
-                        .lt(Booking::getStartTime, data.endTime())
-                        .gt(Booking::getEndTime, data.startTime())
-                        .eq(Booking::getLabId, data.labId())
-                        .isNull(Booking::getEquipmentId)) > 0) {
+                if (countWholeLabOverlap(data.labId(), data.bookDate(), data.startTime(), data.endTime()) > 0) {
                     throw new BusinessException(400, "该时段已被预约，请换一个时间段");
                 }
                 // 实验室↔设备双向互斥：实验室内有设备预约时不可整间借用
-                if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                        .eq(Booking::getBookDate, data.bookDate())
-                        .in(Booking::getStatus, 1, 2)
-                        .lt(Booking::getStartTime, data.endTime())
-                        .gt(Booking::getEndTime, data.startTime())
-                        .eq(Booking::getLabId, data.labId())
-                        .isNotNull(Booking::getEquipmentId)) > 0) {
+                if (countLabEquipmentBookings(data.labId(), data.bookDate(), data.startTime(), data.endTime()) > 0) {
                     throw new BusinessException(400, "该时段实验室内有设备已被预约，无法整间预约");
                 }
             } else {
                 // c. 设备预约=按库存扣减，三条按序
                 // c1. 单台库存：同设备重叠条数 < quantity
-                long equCount = bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                        .eq(Booking::getBookDate, data.bookDate())
-                        .in(Booking::getStatus, 1, 2)
-                        .lt(Booking::getStartTime, data.endTime())
-                        .gt(Booking::getEndTime, data.startTime())
-                        .eq(Booking::getEquipmentId, data.equipmentId()));
+                long equCount = countEquipOverlap(data.equipmentId(), data.bookDate(), data.startTime(), data.endTime());
                 if (equCount >= equipment.getQuantity()) {
                     throw new BusinessException(400, "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台）");
                 }
                 // c2. 聚合容量：同实验室设备预约总数（跨设备合计）≤ 实验室容量
-                long labEquCount = bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                        .eq(Booking::getBookDate, data.bookDate())
-                        .in(Booking::getStatus, 1, 2)
-                        .lt(Booking::getStartTime, data.endTime())
-                        .gt(Booking::getEndTime, data.startTime())
-                        .eq(Booking::getLabId, data.labId())
-                        .isNotNull(Booking::getEquipmentId));
+                long labEquCount = countLabEquipmentBookings(data.labId(), data.bookDate(), data.startTime(), data.endTime());
                 if (labEquCount + 1 > lab.getCapacity()) {
                     throw new BusinessException(400, "该时段实验室可容纳人数已满（容量 " + lab.getCapacity() + " 人）");
                 }
                 // c3. 实验室↔设备双向互斥：实验室被整间预约时不可约设备
-                if (bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
-                        .eq(Booking::getBookDate, data.bookDate())
-                        .in(Booking::getStatus, 1, 2)
-                        .lt(Booking::getStartTime, data.endTime())
-                        .gt(Booking::getEndTime, data.startTime())
-                        .eq(Booking::getLabId, data.labId())
-                        .isNull(Booking::getEquipmentId)) > 0) {
+                if (countWholeLabOverlap(data.labId(), data.bookDate(), data.startTime(), data.endTime()) > 0) {
                     throw new BusinessException(400, "该时段实验室已被整间预约，无法预约其中的设备");
                 }
             }
@@ -207,6 +174,170 @@ public class BookingService {
 
         return Result.success(toOut(created[0], lab.getName(), lab.getLocation(),
                 equipment != null ? equipment.getName() : ""));
+    }
+
+    // ==================== ⑤ 可预约性查询（只读，供 AI 工具调用） ====================
+
+    /** 冲突矩阵计数（半开区间 start < newEnd AND end > newStart，只认 status 1/2）。
+     *  ⑤ 起同时被 createBooking（加锁）与 checkAvailability（无锁只读）复用，
+     *  保证两条路径的判定永远一致。 */
+    private long countUserOverlap(Long userId, LocalDate date, String startTime, String endTime) {
+        return bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getUserId, userId)
+                .eq(Booking::getBookDate, date)
+                .in(Booking::getStatus, 1, 2)
+                .lt(Booking::getStartTime, endTime)
+                .gt(Booking::getEndTime, startTime));
+    }
+
+    /** 同实验室整间预约重叠条数（规则 b1 与 c3 是同一条查询） */
+    private long countWholeLabOverlap(Long labId, LocalDate date, String startTime, String endTime) {
+        return bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getBookDate, date)
+                .in(Booking::getStatus, 1, 2)
+                .lt(Booking::getStartTime, endTime)
+                .gt(Booking::getEndTime, startTime)
+                .eq(Booking::getLabId, labId)
+                .isNull(Booking::getEquipmentId));
+    }
+
+    /** 实验室内设备预约条数（规则 b2 与 c2 是同一条查询） */
+    private long countLabEquipmentBookings(Long labId, LocalDate date, String startTime, String endTime) {
+        return bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getBookDate, date)
+                .in(Booking::getStatus, 1, 2)
+                .lt(Booking::getStartTime, endTime)
+                .gt(Booking::getEndTime, startTime)
+                .eq(Booking::getLabId, labId)
+                .isNotNull(Booking::getEquipmentId));
+    }
+
+    /** 同设备重叠条数（规则 c1） */
+    private long countEquipOverlap(Long equipmentId, LocalDate date, String startTime, String endTime) {
+        return bookingMapper.selectCount(new LambdaQueryWrapper<Booking>()
+                .eq(Booking::getBookDate, date)
+                .in(Booking::getStatus, 1, 2)
+                .lt(Booking::getStartTime, endTime)
+                .gt(Booking::getEndTime, startTime)
+                .eq(Booking::getEquipmentId, equipmentId));
+    }
+
+    /** 拼 AvailabilityOut：名字/开放时间从实体取，整间预约时设备相关字段为 null */
+    private static AvailabilityOut availability(boolean available, String rule, String reason,
+            Integer remainingQuantity, Integer remainingCapacity, Lab lab, Equipment equipment) {
+        return new AvailabilityOut(available, rule, reason, remainingQuantity, remainingCapacity,
+                lab.getName(), equipment != null ? equipment.getName() : null,
+                lab.getOpenTime(), lab.getCloseTime());
+    }
+
+    /**
+     * 只读“可预约性”查询（⑤ 供 AI 工具调用）：跑与 createBooking 完全相同的校验与冲突
+     * 矩阵，但不加 Redis 锁、不插入。锁只保护“检查+插入”原子对；本接口是时间点快照——
+     * 查询与用户真正提交之间可能有并发预约落地（最终一致），AI 回答时需附“以提交时提示
+     * 为准”。
+     * 错误语义分两类：结构错误（不存在/不匹配/时间格式）走 BusinessException 信封；
+     * 业务不可约状态（约满/超时/停用/冲突）一律 200 + available=false + rule/reason，
+     * 让模型能从结构化结果解释“为什么不能约”。
+     */
+    public Result<AvailabilityOut> checkAvailability(Long labId, Long equipmentId,
+            LocalDate date, String startTime, String endTime, User user) {
+        // 先惰性过期，和 createBooking 一致：判定对象是“此刻真正有效的预约”
+        expireStale();
+
+        // 0. 设备存在性 + 归属（结构错误抛异常，对齐 createBooking 的 404/400 文案）
+        final Equipment equipment;
+        if (equipmentId != null) {
+            equipment = equipmentMapper.selectById(equipmentId);
+            if (equipment == null) {
+                throw new BusinessException(404, "设备不存在或已被删除");
+            }
+            if (!equipment.getLabId().equals(labId)) {
+                throw new BusinessException(400, "设备与实验室不匹配，请刷新后重试");
+            }
+        } else {
+            equipment = null;
+        }
+
+        // 1. 实验室存在
+        Lab lab = labMapper.selectById(labId);
+        if (lab == null) {
+            throw new BusinessException(404, "实验室不存在或已被删除");
+        }
+
+        // 2. 停用/无库存：createBooking 在这里抛异常，但查询接口落 available=false——
+        //    这是“业务不可约”而非调用错误，模型要能解释原因
+        if (lab.getStatus() != 1) {
+            return Result.success(availability(false, "lab_disabled",
+                    "实验室已停用，暂不可预约", null, null, lab, equipment));
+        }
+        if (equipment != null && equipment.getStatus() != 1) {
+            return Result.success(availability(false, "equip_disabled",
+                    "设备已停用，暂不可预约", null, null, lab, equipment));
+        }
+        if (equipment != null && equipment.getQuantity() <= 0) {
+            return Result.success(availability(false, "equip_no_stock",
+                    "该设备暂无库存，暂不可预约", 0, null, lab, equipment));
+        }
+
+        // 3. 时间合法性（顺序对齐 createBooking；格式错/顺序错是调用方问题，走异常信封）
+        if (date.isBefore(LocalDate.now())) {
+            return Result.success(availability(false, "past_date",
+                    "预约日期不能早于今天", null, null, lab, equipment));
+        }
+        if (endTime.compareTo(startTime) <= 0) {
+            throw new BusinessException(400, "结束时间必须晚于开始时间");
+        }
+        if (startTime.compareTo(lab.getOpenTime()) < 0
+                || endTime.compareTo(lab.getCloseTime()) > 0) {
+            return Result.success(availability(false, "outside_hours",
+                    "预约时段不在实验室开放时间内（" + lab.getOpenTime() + " - " + lab.getCloseTime() + "）",
+                    null, null, lab, equipment));
+        }
+
+        // 4. 冲突矩阵（与 createBooking 相同顺序、相同计数方法；只读快照不加锁）
+        if (countUserOverlap(user.getId(), date, startTime, endTime) > 0) {
+            return Result.success(availability(false, "user_conflict",
+                    "同一时段只能有一条有效预约，请先取消原预约或更换时间", null, null, lab, equipment));
+        }
+
+        boolean labBooking = equipmentId == null;
+        if (labBooking) {
+            if (countWholeLabOverlap(labId, date, startTime, endTime) > 0) {
+                return Result.success(availability(false, "lab_booked",
+                        "该时段已被预约，请换一个时间段", null, null, lab, equipment));
+            }
+            if (countLabEquipmentBookings(labId, date, startTime, endTime) > 0) {
+                return Result.success(availability(false, "equipment_in_lab",
+                        "该时段实验室内有设备已被预约，无法整间预约", null, null, lab, equipment));
+            }
+            // 整间可约：没有库存/容量概念，remaining 均为 null
+            return Result.success(availability(true, "ok",
+                    "该时段可预约", null, null, lab, equipment));
+        }
+
+        // c1. 单台库存
+        long equCount = countEquipOverlap(equipmentId, date, startTime, endTime);
+        int remainingQuantity = equipment.getQuantity() - (int) equCount;
+        if (equCount >= equipment.getQuantity()) {
+            return Result.success(availability(false, "equip_full",
+                    "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台）",
+                    0, null, lab, equipment));
+        }
+        // c2. 聚合容量
+        long labEquCount = countLabEquipmentBookings(labId, date, startTime, endTime);
+        int remainingCapacity = lab.getCapacity() - (int) labEquCount;
+        if (labEquCount + 1 > lab.getCapacity()) {
+            return Result.success(availability(false, "capacity_full",
+                    "该时段实验室可容纳人数已满（容量 " + lab.getCapacity() + " 人）",
+                    remainingQuantity, 0, lab, equipment));
+        }
+        // c3. 实验室被整间预约时不可约设备
+        if (countWholeLabOverlap(labId, date, startTime, endTime) > 0) {
+            return Result.success(availability(false, "lab_wholly_booked",
+                    "该时段实验室已被整间预约，无法预约其中的设备", null, null, lab, equipment));
+        }
+        return Result.success(availability(true, "ok",
+                "该时段可预约", remainingQuantity, remainingCapacity, lab, equipment));
     }
 
     public Result<PageData<BookingOut>> listMyBookings(long page, long pageSize, User user) {

@@ -2,6 +2,7 @@ package com.lab.booking.controller;
 
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.BookingCreateRequest;
+import com.lab.booking.dto.response.AvailabilityOut;
 import com.lab.booking.dto.response.BookingAdminOut;
 import com.lab.booking.dto.response.BookingOut;
 import com.lab.booking.dto.response.PageData;
@@ -12,6 +13,9 @@ import com.lab.booking.service.BookingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,6 +24,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
 
 /**
  * 预约接口（对齐 api/booking.py）：学生三个接口（POST ""、GET /my、cancel）
@@ -55,6 +61,17 @@ public class BookingController {
     public Result<Void> cancelBooking(@PathVariable("booking_id") Long bookingId) {
         User user = UserContext.get();
         return bookingService.cancelBooking(bookingId, user);
+    }
+
+    /** ⑤ 只读可预约性查询（AI 工具调用用）：登录即可。equipment_id 缺省 = 查整间实验室 */
+    @GetMapping("/availability")
+    public Result<AvailabilityOut> checkAvailability(
+            @RequestParam("lab_id") @NotNull @Min(1) Long labId,
+            @RequestParam(value = "equipment_id", required = false) @Min(1) Long equipmentId,
+            @RequestParam("date") @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam("start_time") @NotNull @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$") String startTime,
+            @RequestParam("end_time") @NotNull @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$") String endTime) {
+        return bookingService.checkAvailability(labId, equipmentId, date, startTime, endTime, UserContext.get());
     }
 
     /** 管理员的全部预约列表（可按状态筛选） */
