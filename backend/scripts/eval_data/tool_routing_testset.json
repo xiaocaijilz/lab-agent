@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "generated_by": "手工标注 + 活库真实实体（2026-10-27 生成）",
+    "classes": {
+      "availability": "问题需要实时预约状态 → 必须调 check_availability（可先 list_labs 解析 ID）",
+      "equipment": "问当前有哪些设备 → 调 list_equipment",
+      "lab": "问当前有哪些实验室 → 调 list_labs",
+      "rag_only": "静态知识（流程/规则/开放时间/安全规范/注意事项）或知识库外问题 → 不调任何工具"
+    },
+    "note": "availability 条目附 gt 参数：脚本自己查 Java 接口拿 ground truth 做答案一致性检查；prebook=whole_lab 的条目由脚本先制造占用再提问，保证确定性。"
+  },
+  "items": [
+    {
+      "id": "rt_avail_lab",
+      "query": "计算机组成原理实验室在2026-11-03 09:00-10:00这个时段整间还能约吗",
+      "expect": "availability",
+      "gt": {"lab_id": 8, "date": "2026-11-03", "start_time": "09:00", "end_time": "10:00"},
+      "prebook": null,
+      "note": "整间可约性（期望可约）"
+    },
+    {
+      "id": "rt_avail_equip",
+      "query": "2026-11-03 09:00-10:00我想约计算机组成原理实验室的数字示波器，还有剩余吗",
+      "expect": "availability",
+      "gt": {"lab_id": 8, "equipment_id": 13, "date": "2026-11-03", "start_time": "09:00", "end_time": "10:00"},
+      "prebook": null,
+      "note": "设备可约性（名称→ID 两跳）"
+    },
+    {
+      "id": "rt_avail_full",
+      "query": "计算机组成原理实验室2026-11-03 10:00-11:00这个时段整间被约满了吗",
+      "expect": "availability",
+      "gt": {"lab_id": 8, "date": "2026-11-03", "start_time": "10:00", "end_time": "11:00"},
+      "prebook": "whole_lab",
+      "note": "约满变体（脚本先整间占用 → ground truth 不可约）"
+    },
+    {
+      "id": "rt_avail_other",
+      "query": "2026-11-03 14:00-15:00计算机网络实验室整间可预约吗",
+      "expect": "availability",
+      "gt": {"lab_id": 9, "date": "2026-11-03", "start_time": "14:00", "end_time": "15:00"},
+      "prebook": null,
+      "note": "另一实验室整间（期望可约）"
+    },
+    {
+      "id": "rt_avail_user",
+      "query": "我在2026-11-03 09:00-10:00在计算机组成原理实验室有预约冲突吗",
+      "expect": "availability",
+      "gt": {"lab_id": 8, "date": "2026-11-03", "start_time": "09:00", "end_time": "10:00"},
+      "prebook": null,
+      "note": "用户视角冲突查询（规则 a 视角）"
+    },
+    {
+      "id": "rt_equip_list",
+      "query": "人工智能实验室现在有哪些设备",
+      "expect": "equipment",
+      "gt": null,
+      "prebook": null,
+      "note": "设备清单（实时）"
+    },
+    {
+      "id": "rt_equip_find",
+      "query": "有没有深度学习服务器这种设备",
+      "expect": "equipment",
+      "gt": null,
+      "prebook": null,
+      "note": "按名称找设备（keyword）"
+    },
+    {
+      "id": "rt_lab_list",
+      "query": "现在有哪些实验室可以选",
+      "expect": "lab",
+      "gt": null,
+      "prebook": null,
+      "note": "实验室实时清单"
+    },
+    {
+      "id": "rt_rag_flow",
+      "query": "预约流程是什么",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "静态流程 → RAG 指南文档"
+    },
+    {
+      "id": "rt_rag_cancel",
+      "query": "预约后可以取消吗",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "静态规则 → RAG 规则文档"
+    },
+    {
+      "id": "rt_rag_hours",
+      "query": "计算机组成原理实验室几点开门",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "静态开放时间 → RAG（设计上不调工具）"
+    },
+    {
+      "id": "rt_rag_safety",
+      "query": "人工智能实验室的安全规范是什么",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "静态安全规范 → RAG"
+    },
+    {
+      "id": "rt_rag_equip_note",
+      "query": "数字示波器的使用注意事项有哪些",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "静态设备说明 → RAG"
+    },
+    {
+      "id": "rt_rag_negative",
+      "query": "食堂几点开门",
+      "expect": "rag_only",
+      "gt": null,
+      "prebook": null,
+      "note": "知识库外问题 → 不应调工具"
+    }
+  ]
+}

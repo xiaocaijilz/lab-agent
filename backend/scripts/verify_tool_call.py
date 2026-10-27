@@ -137,7 +137,7 @@ def main():
         # 一致性检查（与工具路由评测同款）：ground truth 是 lab_booked，
         # 答案必须"不可约"且不能有正面断言。模型会自由改述 reason
         # （已被预约/占用/无法预约/请更换时间段…），所以断语义不抠字面。
-        unavail = ("无法预约", "已被预约", "占用", "已约满", "不能预约",
+        unavail = ("无法预约", "已被预约", "被占用", "已占用", "已约满", "不能预约",
                    "换一个时间段", "换个时间段", "更换时间段", "不可预约")
         positive = ("可以预约", "可预约", "能预约", "有剩余", "还有空", "有空位")
         consistent = any(m in full_text for m in unavail) and not any(m in full_text for m in positive)
