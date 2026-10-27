@@ -1,0 +1,1006 @@
+{
+  "meta": {
+    "doc_scheme": "v5",
+    "top_k": 5,
+    "generated_by": "scripts/gen_rag_testset.py",
+    "generated_at": "2026-10-27",
+    "item_count": 109,
+    "note": "硬案例（hard_*/手工反例）可人工微调 relevant_doc_ids 后提交"
+  },
+  "items": [
+    {
+      "id": "auto_hours_8",
+      "query": "计算机组成原理实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_8",
+      "query": "计算机组成原理实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_8",
+      "query": "计算机组成原理实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_8",
+        "hours_8"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_8",
+      "query": "计算机组成原理实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_8"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_8",
+      "query": "计算机组成原理实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_8"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_9",
+      "query": "计算机网络实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_9"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_9",
+      "query": "计算机网络实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_9"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_9",
+      "query": "计算机网络实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_9",
+        "hours_9"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_9",
+      "query": "计算机网络实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_9"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_9",
+      "query": "计算机网络实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_9"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_10",
+      "query": "嵌入式系统实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_10"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_10",
+      "query": "嵌入式系统实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_10"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_10",
+      "query": "嵌入式系统实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_10",
+        "hours_10"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_10",
+      "query": "嵌入式系统实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_10"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_10",
+      "query": "嵌入式系统实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_10"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_11",
+      "query": "人工智能实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_11"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_11",
+      "query": "人工智能实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_11"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_11",
+      "query": "人工智能实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_11",
+        "hours_11"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_11",
+      "query": "人工智能实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_11"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_11",
+      "query": "人工智能实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_11"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_12",
+      "query": "软件工程实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_12"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_12",
+      "query": "软件工程实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_12"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_12",
+      "query": "软件工程实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_12",
+        "hours_12"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_12",
+      "query": "软件工程实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_12"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_12",
+      "query": "软件工程实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_12"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_13",
+      "query": "物联网综合实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_13"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_13",
+      "query": "物联网综合实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_13"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_13",
+      "query": "物联网综合实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_13",
+        "hours_13"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_13",
+      "query": "物联网综合实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_13"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_13",
+      "query": "物联网综合实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_13"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_14",
+      "query": "大数据与云计算实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_14"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_14",
+      "query": "大数据与云计算实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_14"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_14",
+      "query": "大数据与云计算实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_14",
+        "hours_14"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_14",
+      "query": "大数据与云计算实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_14"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_14",
+      "query": "大数据与云计算实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_14"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_15",
+      "query": "数字电路实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_15"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_15",
+      "query": "数字电路实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_15"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_15",
+      "query": "数字电路实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_15",
+        "hours_15"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_15",
+      "query": "数字电路实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_15"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_15",
+      "query": "数字电路实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_15"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_16",
+      "query": "网络安全实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_16"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_16",
+      "query": "网络安全实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_16"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_16",
+      "query": "网络安全实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_16",
+        "hours_16"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_16",
+      "query": "网络安全实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_16"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_16",
+      "query": "网络安全实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_16"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_17",
+      "query": "机器人与智能控制实验室开放时间是几点",
+      "relevant_doc_ids": [
+        "hours_17"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_hours_close_17",
+      "query": "机器人与智能控制实验室几点关门",
+      "relevant_doc_ids": [
+        "hours_17"
+      ],
+      "category": "hours",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_lab_loc_17",
+      "query": "机器人与智能控制实验室在哪个位置",
+      "relevant_doc_ids": [
+        "labs_17",
+        "hours_17"
+      ],
+      "category": "lab",
+      "note": "自动生成（概况与开放时间文档都含位置）"
+    },
+    {
+      "id": "auto_lab_cap_17",
+      "query": "机器人与智能控制实验室能坐多少人",
+      "relevant_doc_ids": [
+        "labs_17"
+      ],
+      "category": "lab",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_safety_17",
+      "query": "机器人与智能控制实验室的安全规范是什么",
+      "relevant_doc_ids": [
+        "safety_17"
+      ],
+      "category": "safety",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_9",
+      "query": "高性能图形工作站的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_9"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_10",
+      "query": "深度学习服务器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_10"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_11",
+      "query": "三层交换机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_11"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_12",
+      "query": "企业路由器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_12"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_13",
+      "query": "数字示波器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_13"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_14",
+      "query": "函数信号发生器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_14"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_15",
+      "query": "直流稳压电源的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_15"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_16",
+      "query": "数字万用表的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_16"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_17",
+      "query": "逻辑分析仪的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_17"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_18",
+      "query": "FPGA 开发板的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_18"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_19",
+      "query": "STM32 实验平台的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_19"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_20",
+      "query": "嵌入式开发板的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_20"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_21",
+      "query": "嵌入式仿真器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_21"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_22",
+      "query": "物联网网关的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_22"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_23",
+      "query": "温湿度传感器模块的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_23"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_24",
+      "query": "无线通信模块的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_24"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_25",
+      "query": "智能摄像头的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_25"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_26",
+      "query": "六轴机械臂的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_26"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_27",
+      "query": "移动机器人平台的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_27"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_28",
+      "query": "运动控制器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_28"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_29",
+      "query": "工业相机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_29"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_30",
+      "query": "硬件防火墙的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_30"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_31",
+      "query": "漏洞靶机服务器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_31"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_32",
+      "query": "渗透测试笔记本的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_32"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_33",
+      "query": "安全审计系统的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_33"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_34",
+      "query": "机架式服务器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_34"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_35",
+      "query": "核心交换机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_35"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_36",
+      "query": "存储服务器的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_36"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_37",
+      "query": "开发工作站的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_37"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_38",
+      "query": "千兆交换机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_38"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_39",
+      "query": "教学投影仪的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_39"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_40",
+      "query": "数字电路实验箱的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_40"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_41",
+      "query": "频谱分析仪的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_41"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_42",
+      "query": "直流电子负载的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_42"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_43",
+      "query": "恒温焊台的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_43"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_44",
+      "query": "3D 打印机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_44"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_45",
+      "query": "激光切割机的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_45"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_46",
+      "query": "示波记录仪的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_46"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_47",
+      "query": "网络测试仪的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_47"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_equip_48",
+      "query": "防静电工作台的使用注意事项",
+      "relevant_doc_ids": [
+        "equip_48"
+      ],
+      "category": "equip",
+      "note": "自动生成"
+    },
+    {
+      "id": "auto_overview_count",
+      "query": "一共有几个实验室",
+      "relevant_doc_ids": [
+        "overview"
+      ],
+      "category": "overview",
+      "note": "自动生成（聚合关键词 boost）"
+    },
+    {
+      "id": "auto_overview_list",
+      "query": "学校有哪些实验室",
+      "relevant_doc_ids": [
+        "overview"
+      ],
+      "category": "overview",
+      "note": "自动生成（聚合关键词 boost）"
+    },
+    {
+      "id": "auto_rules_cancel",
+      "query": "预约后能取消吗",
+      "relevant_doc_ids": [
+        "rules",
+        "guide"
+      ],
+      "category": "rules",
+      "note": "自动生成（人工文档恒追加）"
+    },
+    {
+      "id": "auto_rules_flow",
+      "query": "预约流程是什么",
+      "relevant_doc_ids": [
+        "guide",
+        "rules"
+      ],
+      "category": "rules",
+      "note": "自动生成（人工文档恒追加）"
+    },
+    {
+      "id": "hard_01",
+      "query": "晚自习去计算机组成原理实验室，几点关门",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "口语化改写",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_02",
+      "query": "计算机组成原理实验室的开放时间和安全规范",
+      "relevant_doc_ids": [
+        "hours_8",
+        "safety_8"
+      ],
+      "category": "多意图",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_03",
+      "query": "计算机组成原理实验室和计算机网络实验室哪个关门晚",
+      "relevant_doc_ids": [
+        "hours_8",
+        "hours_9"
+      ],
+      "category": "双实体",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_04",
+      "query": "预约被拒了还能重新约吗",
+      "relevant_doc_ids": [
+        "rules",
+        "guide"
+      ],
+      "category": "规则细节",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_05",
+      "query": "数字示波器怎么用",
+      "relevant_doc_ids": [
+        "equip_13"
+      ],
+      "category": "设备别名",
+      "note": "手工案例（名称在标题里）"
+    },
+    {
+      "id": "hard_06",
+      "query": "学校有哪些实验场所",
+      "relevant_doc_ids": [
+        "overview"
+      ],
+      "category": "聚合变体",
+      "note": "手工案例（验证聚合关键词 boost）"
+    },
+    {
+      "id": "hard_07",
+      "query": "能不能约今天已经过去的时间",
+      "relevant_doc_ids": [
+        "rules"
+      ],
+      "category": "规则边界",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_08",
+      "query": "计算机组成原理实睑室几点开门",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "错字容忍",
+      "note": "手工案例（错字可能检索不到，人工裁决）"
+    },
+    {
+      "id": "hard_09",
+      "query": "我明天下午想去计算机组成原理实验室做实验，一般开到几点啊",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "长口语",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_10",
+      "query": "计算机组成原理实验室今天关门了吗",
+      "relevant_doc_ids": [
+        "hours_8"
+      ],
+      "category": "实体+状态",
+      "note": "手工案例（名称触发名字 boost）"
+    },
+    {
+      "id": "hard_11",
+      "query": "预约计算机组成原理实验室需要审核吗",
+      "relevant_doc_ids": [
+        "rules",
+        "guide"
+      ],
+      "category": "规则+实体干扰",
+      "note": "手工案例（实体名会 boost 实验室文档，属噪声）"
+    },
+    {
+      "id": "hard_12",
+      "query": "使用高性能图形工作站要注意什么",
+      "relevant_doc_ids": [
+        "equip_9",
+        "safety_11"
+      ],
+      "category": "设备安全",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_13",
+      "query": "计算机组成原理实验室最多能进多少人",
+      "relevant_doc_ids": [
+        "labs_8"
+      ],
+      "category": "容量口语化",
+      "note": "手工案例"
+    },
+    {
+      "id": "hard_14",
+      "query": "食堂几点开门",
+      "relevant_doc_ids": [],
+      "category": "negative",
+      "note": "手工反例（知识库外，应无相关文档）"
+    },
+    {
+      "id": "hard_15",
+      "query": "图书馆怎么预约",
+      "relevant_doc_ids": [],
+      "category": "negative",
+      "note": "手工反例（知识库外，应无相关文档）"
+    }
+  ]
+}

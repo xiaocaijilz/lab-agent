@@ -65,16 +65,18 @@ def warm_up() -> None:
 
 
 def refresh_cache(docs: list) -> None:
-    """刷新内存缓存（文档全文 + 实验室名单）：检索兜底用，每次同步都调
+    """刷新内存缓存（文档全文 + 实验室名单 + 人工文档）：检索兜底用，每次同步都调
 
     独立于 rebuild()：重建只在内容变化时发生，但缓存必须在每轮同步后
-    都刷新，否则重启后"跳过重建"的那一次名字兜底会失效。
+    都刷新，否则重启后"跳过重建"的那一次名字兜底会失效。人工文档名单
+    也在这里刷——rebuild() 跳过时（指纹没变）恒追加保证不能跟着失效。
     """
-    global _all_docs, _lab_names
+    global _all_docs, _lab_names, _manual_docs
     _all_docs = {d.id: (d.title, d.body) for d in docs}
     _lab_names = [
         d.title.removesuffix(" 开放时间") for d in docs if d.id.startswith("hours_")
     ]
+    _manual_docs = [(d.title, d.body) for d in docs if d.source == "manual"]
 
 
 def rebuild(docs: list) -> bool:
