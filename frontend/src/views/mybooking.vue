@@ -77,12 +77,13 @@
           {{ formatTime(row.create_time) }}
         </template>
       </el-table-column>
-      <!-- 取消按钮：待审核/已通过的可取消（取消后时段释放）；
-           已取消/已拒绝/已过期是终态，不再显示按钮 -->
+      <!-- 取消按钮：待审核/已通过且预约日期还没过才可取消（取消后时段释放）；
+           已取消/已拒绝/已过期是终态，日期已过的单子也不给入口（历史记录，
+           取消毫无意义；后端同样会拒，这里只是不展示） -->
       <el-table-column label="操作" width="100" align="center">
         <template #default="{ row }">
           <el-button
-            v-if="[1, 2].includes(row.status)"
+            v-if="[1, 2].includes(row.status) && row.book_date >= today"
             type="danger"
             link
             @click="handleCancel(row)"
@@ -113,6 +114,14 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cancelBooking, getMyBookings } from '@/api/booking'
+
+// 今天的日期（本地时区，YYYY-MM-DD）：与后端 book_date 字符串直接比较，
+// 日期已过的预约不给取消入口（后端取消接口同样会拒，这里只是不展示）
+function todayStr() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const today = todayStr()
 
 // 预约状态五态映射（和管理端 bookingadmin.vue 里的 STATUS_MAP 保持
 // 同一份文案/颜色——项目没有共享工具层，两处内联，改的时候两处一起改；

@@ -1,6 +1,6 @@
 <template>
   <div class="common-layout">
-    <el-container style="height: 100vh">
+    <el-container class="layout-root" style="height: 100vh">
       <el-header
         style="
           display: flex;
@@ -38,7 +38,7 @@
           </template>
         </el-dropdown>
       </el-header>
-      <el-container>
+      <el-container class="layout-body">
         <el-aside width="220px">
           <el-menu style="height: 100%" router :default-active="$route.path">
             <el-menu-item index="/manager/home">
@@ -149,3 +149,23 @@ const handleCommand = (command) => {
   }, 1000)
 }
 </script>
+
+<style scoped>
+/* 布局高度链：整页钉死一屏，滚动只发生在内容区内部，侧边栏永不跟着变长。
+   - common-layout 兜底：body 级页面滚动彻底关掉；
+   - layout-body（header 下的 aside+main 容器）是 flex 链里唯一"内容驱动
+     高度"的环节——min-height: 0 禁止它被内容撑高，overflow: hidden 保证
+     超出部分交给 el-main（自带 overflow: auto）或页面自己（如聊天页
+     chat-body 的 overflow-y）滚动；
+   - el-main 的 overflow: auto 是 Element Plus 默认值，普通内容页（列表/
+     表格）继续在 el-main 里滚，聊天页 height: 100% 在自己内部滚，两边
+     互不影响。 */
+.common-layout {
+  height: 100vh;
+  overflow: hidden;
+}
+.layout-body {
+  min-height: 0;
+  overflow: hidden;
+}
+</style>

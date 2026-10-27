@@ -43,7 +43,13 @@ TOOL_DEFS = [
                         "type": "integer",
                         "description": "设备 ID，可选；不填表示查询整间实验室",
                     },
-                    "date": {"type": "string", "description": "预约日期，YYYY-MM-DD"},
+                    "date": {
+                        "type": "string",
+                        "description": (
+                            "预约日期，格式 YYYY-MM-DD（如 2026-11-03）。"
+                            "用户说的今天/明天必须换算成具体日期，不要传中文日期。"
+                        ),
+                    },
                     "start_time": {"type": "string", "description": "开始时间，24 小时制 HH:mm"},
                     "end_time": {"type": "string", "description": "结束时间，24 小时制 HH:mm"},
                 },

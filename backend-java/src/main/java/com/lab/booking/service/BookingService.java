@@ -362,6 +362,12 @@ public class BookingService {
             throw new BusinessException(403, "只能取消自己的预约");
         }
 
+        // 预约日期已过（惰性过期还没把状态刷成 4 时，库里可能仍是待审核/
+        // 已通过）也不允许取消：过期单是历史记录，取消毫无意义
+        if (booking.getBookDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(400, "该预约已过期，无法取消");
+        }
+
         if (booking.getStatus() == 0) {
             throw new BusinessException(400, "该预约已取消，无需重复操作");
         }
