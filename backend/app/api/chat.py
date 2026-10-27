@@ -8,7 +8,7 @@ text/event-stream 流（回答逐字推给前端）。两类失败仍走统一 J
 见 services/chat.py。前端靠响应头 content-type 区分这两条路（api/chat.js）。
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from app.common.response import ErrorResponse, error
@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 )
 async def chat(
     data: ChatRequest,
+    request: Request,
     user: User = Depends(get_current_user),
 ):
     """AI 对话（POST /api/chat）
@@ -38,7 +39,12 @@ async def chat(
     权限：登录即可（get_current_user）——学生和管理员都能用，user 参数
     和别的接口一样是"挂权限依赖"的载体，函数体里用不上。
 
-    返回：text/event-stream 流，事件协议见 services/chat.py 模块注释。
+    ⑤ 起把原始 Authorization 头透传给 stream_chat：工具模式下调 Java
+    只读接口要用同一个用户 token（Java 端共享 JWT 密钥验签），查询天然
+    以该用户身份进行。
+
+    返回：text/event-stream 流，事件协议见 services/chat.py 模块注释
+    （⑤ 起多一种 tool 事件：工具调用进度）。
     """
     # 未配 key 时在开流之前挡掉：这里还能用全站统一的 JSON 错误格式。
     # 为什么不在 config.py 里 import 时报错？那样后端会直接启动失败，
@@ -50,7 +56,7 @@ async def chat(
     #   no-cache            → 防止中间层把"流"缓存成"一次性响应"
     #   X-Accel-Buffering   → 将来套 nginx 时告诉它别缓冲这个接口（本地无效）
     return StreamingResponse(
-        chat_service.stream_chat(data.messages),
+        chat_service.stream_chat(data.messages, auth_header=request.headers.get("authorization")),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

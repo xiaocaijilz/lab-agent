@@ -84,3 +84,14 @@ RAG_SYNC_MINUTES = int(os.getenv("RAG_SYNC_MINUTES", "10"))
 
 # RAG 总开关：0 = 关闭（回到纯 LLM 模式，便于排查问题时快速降级），1 = 开启
 RAG_ENABLED = os.getenv("RAG_ENABLED", "1") == "1"
+
+# ========== ⑤ 工具调用（实时预约数据）配置 ==========
+# Java 主后端地址：工具执行器从这里查实时预约/实验室/设备（只读接口）
+JAVA_BASE_URL = os.getenv("JAVA_BASE_URL", "http://127.0.0.1:8000")
+
+# 工具调用总开关：0 = 回到纯 RAG 模式（排查问题时快速降级），1 = 开启
+TOOL_ENABLED = os.getenv("TOOL_ENABLED", "1") == "1"
+
+# 单次对话最多跑几轮工具调用（每轮 = 模型发起 N 个 tool_call + 全部执行），
+# 超过后强制让模型基于已有信息直接回答
+MAX_TOOL_ROUNDS = int(os.getenv("MAX_TOOL_ROUNDS", "3"))

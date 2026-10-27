@@ -27,6 +27,12 @@
       </div>
     </div>
 
+    <!-- ⑤ 工具调用状态行：收到 SSE tool 事件时显示，done/error/stop 后清除 -->
+    <div v-if="toolStatus" class="tool-status">
+      <el-icon class="is-loading"><Loading /></el-icon>
+      <span>{{ toolStatus }}</span>
+    </div>
+
     <!-- 底部输入区：多行输入 + 发送按钮；生成中按钮变"停止"，输入框禁用防乱序 -->
     <div class="chat-input">
       <el-input
@@ -55,7 +61,7 @@
 
 <script setup>
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { ChatDotRound, UserFilled } from '@element-plus/icons-vue'
+import { ChatDotRound, Loading, UserFilled } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { streamChat } from '@/api/chat'
 import { getUserInfo } from '@/utils/auth'
@@ -71,6 +77,15 @@ const bodyRef = ref() // 消息区 DOM：用来"自动滚到底"
 
 // 停止生成的开关：每次发送新建一个，点"停止"时 abort 掉本次请求
 let abortController = null
+
+// ⑤ 工具调用状态：SSE tool 事件期间在输入框上方显示一行进度提示，
+// 让用户看到"AI 正在查实时预约数据"而不是干等
+const toolStatus = ref('')
+const TOOL_LABELS = {
+  check_availability: '正在查询实时预约情况…',
+  list_labs: '正在查询实验室列表…',
+  list_equipment: '正在查询设备信息…',
+}
 
 // ============ 历史记录（localStorage） ============
 
@@ -143,9 +158,16 @@ async function send() {
         placeholder.content += delta
         scrollToBottom()
       },
+      // ⑤ 工具调用进度：start 显示"正在查询…"，done 清掉状态行
+      onTool: (evt) => {
+        toolStatus.value = evt.status === 'start'
+          ? (TOOL_LABELS[evt.name] || '正在查询实时数据…')
+          : ''
+      },
       onDone: () => {
         placeholder.streaming = false
         streaming.value = false
+        toolStatus.value = ''
       },
       onError: (message) => {
         // 已有部分内容时把错误提示追加成一行（保留半截回答）；否则整条就是提示
@@ -155,6 +177,7 @@ async function send() {
         placeholder.streaming = false
         placeholder.error = true
         streaming.value = false
+        toolStatus.value = ''
       },
     },
   )
@@ -169,6 +192,7 @@ function stop() {
     if (!last.content) messages.value.pop()
   }
   streaming.value = false
+  toolStatus.value = ''
 }
 
 /** 清空对话：确认框防误点（和历史删除一样不可恢复） */
@@ -177,6 +201,7 @@ function clearHistory() {
     .then(() => {
       messages.value = []
       localStorage.removeItem(HISTORY_KEY)
+      toolStatus.value = ''
     })
     .catch(() => {}) // 点"取消"什么都不做（confirm 拒绝会进这里，必须接住）
 }
@@ -317,5 +342,15 @@ function clearHistory() {
 }
 .chat-input .el-textarea {
   flex: 1;
+}
+
+/* ⑤ 工具调用状态行：输入框上方的灰色小字 + 旋转加载图标，不抢对话内容 */
+.tool-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #909399;
+  padding: 0 4px 8px;
 }
 </style>
