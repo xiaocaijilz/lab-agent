@@ -1,12 +1,18 @@
 """RAG 检索评测（⑤ 阶段）：Recall / Precision / Hit / MRR
 
-离线评测（不调 LLM、不花 API 钱）：跑一轮知识库同步（run_sync，保证索引和
-活库一致）→ 逐条用测试集问题过两条检索路径：
+离线评测：跑一轮知识库同步（run_sync，保证索引和活库一致）→ 逐条用测试集
+问题过两条检索路径：
 
   1. 生产路径 store.retrieve(query, top_k)：向量召回 + 实验室名 boost +
      聚合关键词 boost + 人工文档恒追加（chat.py 实际喂给模型的名单）；
   2. 纯向量对照：只做嵌入相似度 top-k，跳过全部 boost——量化三个 boost
      对生产路径的贡献，防止"指标好看但全靠兜底"。
+
+⑥ 多轮指代：测试集条目可带 history 字段。默认行为与线上一致——history 的
+条目先走 chat.py 同款查询改写（rewrite_query_sync + _needs_rewrite 判定）
+再用改写结果检索；--no-rewrite 跳过改写，用于对照"没有改写时多轮条目会
+召回多少"。改写的 LLM 调用只发生在带 history 且含指代词的条目上，其余
+条目保持零 API 成本。
 
 指标定义（G = 测试集标注的期望文档 id，R = 检索返回文档 id）：
   Recall@k  = |R∩G| / |G|      召回：期望文档被捞回了多少
@@ -24,6 +30,7 @@
 用法（backend 目录下，MySQL 需可用）：
     PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_rag.py
     PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_rag.py --no-sync   # 跳过同步，直接用现有索引
+    PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_rag.py --no-rewrite  # 多轮条目不改写（对照）
     PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_rag.py --json report.json
 
 退出码：0 = 通过门槛；1 = Recall 低于门槛；2 = 环境/数据错误。
@@ -43,14 +50,17 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import RAG_TOP_K
-from app.knowledge import run_sync, store
+from app.config import QUERY_REWRITE_ENABLED, RAG_TOP_K
+from app.database import SessionLocal
+from app.knowledge import builders, run_sync, store
+from app.models import Equipment, Lab
+from app.services.chat import _needs_rewrite, rewrite_query_sync
 
 EVAL_DATA_DIR = Path(__file__).resolve().parent / "eval_data"
 TESTSET_PATH = EVAL_DATA_DIR / "rag_testset.json"
 
-# 聚合关键词（与 store.retrieve 里的 overview 触发词一致）
-OVERVIEW_KWS = ("几个", "多少", "哪些", "所有", "全部", "一共", "共有", "有哪些", "总览")
+# 聚合关键词（与 store.retrieve 里的 overview 触发词一致，改 store.py 必须同步这里）
+OVERVIEW_KWS = ("几个", "多少", "哪些", "所有", "全部", "一共", "共有", "有哪些", "总览", "最")
 
 
 def _load_testset(path: Path) -> dict:
@@ -58,6 +68,22 @@ def _load_testset(path: Path) -> dict:
         print(f"FAIL 测试集不存在：{path}（先跑 gen_rag_testset.py）")
         sys.exit(2)
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _refresh_cache_only() -> None:
+    """--no-sync 时只刷内存缓存不重建索引。
+
+    内存缓存（_all_docs/_lab_names/_manual_docs）只在 run_sync 里刷新；
+    新进程跳过同步的话名字 boost 会静默失效、标题→id 反查表为空（Recall
+    全部误报 0）。所以"跳过同步"必须自己把缓存刷一遍——索引不动，只读库。
+    """
+    db = SessionLocal()
+    try:
+        labs = db.query(Lab).all()
+        equipment = db.query(Equipment).all()
+    finally:
+        db.close()
+    store.refresh_cache(builders.build_all_docs(labs, equipment))
 
 
 def _raw_vector(query: str, top_k: int) -> list[str]:
@@ -100,6 +126,7 @@ def main() -> int:
     ap.add_argument("--no-sync", action="store_true", help="跳过 run_sync，直接用现有索引")
     ap.add_argument("--top-k", type=int, default=RAG_TOP_K, help="检索条数（默认取配置）")
     ap.add_argument("--min-recall", type=float, default=0.90, help="Recall 门槛（默认 0.90）")
+    ap.add_argument("--no-rewrite", action="store_true", help="带 history 的条目不做查询改写（对照用）")
     ap.add_argument("--json", default="", help="把报告 dict 写入该 JSON 文件")
     args = ap.parse_args()
 
@@ -108,9 +135,12 @@ def main() -> int:
     top_k = args.top_k
 
     # 1. 同步知识库（保证索引与活库一致）。首次跑会下载模型/重建索引，较慢。
+    #    跳过同步时只刷内存缓存（见 _refresh_cache_only 的说明）。
     if not args.no_sync:
         print("同步知识库（首次会加载嵌入模型，请稍候）…")
         run_sync()
+    else:
+        _refresh_cache_only()
 
     # 2. 标题 → doc id 反查表（retrieve 返回的是标题）
     title_to_id: dict[str, str] = {v[0]: k for k, v in store._all_docs.items()}
@@ -119,9 +149,25 @@ def main() -> int:
     pos_items = [i for i in items if i["relevant_doc_ids"]]
     neg_items = [i for i in items if not i["relevant_doc_ids"]]
 
-    rows, failures, neg_rows = [], [], []
+    rows, failures, neg_rows, rewrites = [], [], [], []
     for item in pos_items:
         query = item["query"]
+        # ⑥ 多轮指代：与线上同一判定（_needs_rewrite）和同一改写函数——评测的
+        # 就是线上行为；改写失败返回原文，条目照常评测（Recall 会反映失败）。
+        # hard_19 这类无 history 的条目不触发改写。
+        if (
+            not args.no_rewrite
+            and QUERY_REWRITE_ENABLED
+            and item.get("history")
+        ):
+            pairs = [(m["role"], m["content"]) for m in item["history"]] + [("user", query)]
+            if _needs_rewrite(pairs, query):
+                rewritten = rewrite_query_sync(pairs, query)
+                if rewritten != query:
+                    rewrites.append({"id": item["id"], "original": query, "rewritten": rewritten})
+                    print(f"  改写: {query!r} → {rewritten!r}")
+                query = rewritten
+
         gold = set(item["relevant_doc_ids"])
         prod_hits = store.retrieve(query, top_k)
         prod_ids = [title_to_id.get(t, "") for t, _ in prod_hits]
@@ -209,6 +255,12 @@ def main() -> int:
     print("\n==== RAG 检索评测报告 ====")
     print(f"测试集：{len(items)} 条（非反例 {len(pos_items)} / 反例 {len(neg_items)}），"
           f"top_k={top_k}，活库文档 {len(store._all_docs)} 份")
+    multi_items = [i for i in items if i.get("history")]
+    if multi_items:
+        print(f"⑥ 多轮条目 {len(multi_items)} 条，查询改写 {'关闭（--no-rewrite）' if args.no_rewrite else '开启'}，"
+              f"生效 {len(rewrites)} 条")
+        for r in rewrites:
+            print(f"    {r['original']!r} → {r['rewritten']!r}")
     print("\n| 路径 | Recall | Precision | Hit | MRR | 平均返回条数 |")
     print("|---|---|---|---|---|---|")
     print(f"| 生产 retrieve()（含全部 boost） | {prod['recall']:.3f} | {prod['precision']:.3f} "
@@ -259,6 +311,9 @@ def main() -> int:
                             for cat, c in by_category.items()},
             "failures": failures,
             "negative": {"noise_items": len(neg_with_noise), "details": neg_rows},
+            "rewrite": {"enabled": not args.no_rewrite and QUERY_REWRITE_ENABLED,
+                        "multi_turn_items": len(multi_items),
+                        "applied": rewrites},
             "gate": {"min_recall": args.min_recall, "passed": passed},
         }
         Path(args.json).write_text(

@@ -22,7 +22,7 @@ from app.models import Equipment, Lab
 logger = logging.getLogger(__name__)
 
 # 文档结构版本：生成格式变了就 bump 一下，指纹跟着变，触发全量重建
-SCHEMA_VERSION = "v5"
+SCHEMA_VERSION = "v6"
 
 MANUAL_DIR = KNOWLEDGE_DIR / "manual"
 GENERATED_DIR = KNOWLEDGE_DIR / "generated"
@@ -36,7 +36,7 @@ SAFETY_BOILERPLATE = """进入实验室请遵守以下通用安全守则：
 - 发生紧急情况时按应急预案撤离，并第一时间报告。"""
 
 # 人工文档文件名 → Chroma 稳定 id 的映射：没列到的文件退化成 manual_<文件名>
-MANUAL_IDS = {"预约规则": "rules", "预约流程指南": "guide"}
+MANUAL_IDS = {"预约规则": "rules", "预约流程指南": "guide", "设备通用操作流程": "equip_guide"}
 
 
 @dataclass
@@ -91,10 +91,17 @@ def build_overview_doc(labs: list[Lab]) -> KnowledgeDoc:
     都不含全量清单；而向量召回只给 top-5，"一共有几个实验室/有哪些
     实验室"这类聚合问题召回再多条也拼不出完整列表。一条总览文档
     （含"共 N 个"+ 每个名称各出现一次）让聚合问题一次召回就能答对。
+
+    每行还带上开放时间与容纳人数：最高级聚合问题（"哪个实验室关门
+    最晚/容量最大"）同样需要跨实验室比较，单条召回拼不出来，数据
+    放在总览里这类问题一次召回就能答。
     """
     lines = [f"- 共 {len(labs)} 个实验室："]
     for lab in labs:
-        lines.append(f"- {lab.name}（{lab.location}）— {_lab_status_text(lab.status)}")
+        lines.append(
+            f"- {lab.name}（{lab.location}，每天 {lab.open_time} 开门、"
+            f"{lab.close_time} 关门，容纳 {lab.capacity} 人）— {_lab_status_text(lab.status)}"
+        )
     return KnowledgeDoc(
         id="overview",
         title="实验室总览",

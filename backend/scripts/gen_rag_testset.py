@@ -125,6 +125,53 @@ def _build_hard_slots(labs: list[Lab], equipment: list[Equipment]) -> list[dict]
          "relevant_doc_ids": [], "category": "negative", "note": "手工反例（知识库外，应无相关文档）"},
         {"id": "hard_15", "query": "图书馆怎么预约",
          "relevant_doc_ids": [], "category": "negative", "note": "手工反例（知识库外，应无相关文档）"},
+        # ⑥ 多轮指代：history 模拟前几轮对话，检索前需查询改写才能命中。
+        # history 不参与检索（线上检索只用末条消息），只喂给改写器。
+        {"id": "hard_16", "query": "它明天几点开门",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "多轮指代",
+         "history": [
+             {"role": "user", "content": f"{lab1.name}开放时间是几点"},
+             {"role": "assistant", "content": f"{lab1.name}每天 08:00-21:00 开放。"},
+         ],
+         "note": "手工案例（有历史指代，改写后名字 boost 必中）"},
+        {"id": "hard_17", "query": "那后天呢",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "多轮指代",
+         "history": [
+             {"role": "user", "content": f"{lab1.name}明天几点开门"},
+             {"role": "assistant", "content": f"{lab1.name}明天 08:00 开门。"},
+         ],
+         "note": "手工案例（无实体纯指代，改写难度最高）"},
+        {"id": "hard_18", "query": "那里能坐多少人",
+         "relevant_doc_ids": [f"labs_{lab1.id}"], "category": "多轮指代",
+         "history": [
+             {"role": "user", "content": f"{lab1.name}在哪个位置"},
+             {"role": "assistant", "content": f"{lab1.name}位于实验楼，具体楼层见实验室列表。"},
+         ],
+         "note": "手工案例（指代地点，期望概况文档）"},
+        {"id": "hard_19", "query": "那个规则是什么",
+         "relevant_doc_ids": ["rules", "guide"], "category": "多轮指代",
+         "note": "手工案例（无历史、指代模糊：不应触发改写，rules/guide 恒追加保证命中）"},
+        # 简称/别名：名字 boost 是子串匹配，用户不敲全名就静默失效
+        {"id": "hard_20", "query": "计组实验室几点关门",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "简称别名",
+         "note": "手工案例（课程俗称'计组'，非全名，boost 子串匹配失效）"},
+        {"id": "hard_21", "query": "计算机组成原理几点关门",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "简称别名",
+         "note": "手工案例（省略'实验室'后缀，boost 子串匹配失效）"},
+        # 最高级聚合：'最X'不在聚合关键词表，总览文档又缺时间/容量数据
+        {"id": "hard_22", "query": "哪个实验室关门最晚",
+         "relevant_doc_ids": ["overview"], "category": "最高级聚合",
+         "note": "手工案例（需总览含各实验室开放时间才能答）"},
+        {"id": "hard_23", "query": "容量最大的实验室是哪个",
+         "relevant_doc_ids": ["overview"], "category": "最高级聚合",
+         "note": "手工案例（需总览含各实验室容量才能答）"},
+        # 否定/确认句式：检索应照常命中（生成侧能否答对由 eval_generation 判）
+        {"id": "hard_24", "query": f"{lab1.name}周末不开门吗",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "否定句式",
+         "note": "手工案例（否定疑问，语义向量对否定不敏感）"},
+        {"id": "hard_25", "query": f"晚上十点{lab1.name}还开门吗",
+         "relevant_doc_ids": [f"hours_{lab1.id}"], "category": "否定句式",
+         "note": "手工案例（时间边界+确认句式）"},
     ]
     return slots
 

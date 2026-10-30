@@ -9,7 +9,15 @@ RAG 知识库在这里随服务一起拉起：lifespan 启动时起一个后台�
 """
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager, suppress
+
+# 嵌入模型（bge）已缓存在本机：强制 huggingface_hub 离线模式，只读本地缓存。
+# 不设的话，每次冷启动后第一次检索会去 HF 镜像做 etag 校验，镜像不可达/慢时
+# 首个 /api/chat 请求挂几分钟（④ 评测实测 S1 直接 180s 读超时）。
+# 需要下载新模型时用 HF_HUB_OFFLINE=0 启动一次即可（环境变量优先于此默认）。
+# 必须在 import app.knowledge 之前设置：huggingface_hub 在 import 时就读该变量。
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

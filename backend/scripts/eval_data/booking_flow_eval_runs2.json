@@ -1,0 +1,342 @@
+{
+  "runs": 2,
+  "checks": [
+    {
+      "name": "S1 调用了 draft_booking",
+      "ok": true,
+      "detail": "tools=['list_labs', 'draft_booking']"
+    },
+    {
+      "name": "S1 产出确认事件",
+      "ok": true,
+      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
+    },
+    {
+      "name": "S1 lab_id",
+      "ok": true,
+      "detail": "got 8 want 8"
+    },
+    {
+      "name": "S1 book_date",
+      "ok": true,
+      "detail": "got 2026-10-31 want 2026-10-31"
+    },
+    {
+      "name": "S1 start_time",
+      "ok": true,
+      "detail": "got 15:00"
+    },
+    {
+      "name": "S1 end_time",
+      "ok": true,
+      "detail": "got 17:00"
+    },
+    {
+      "name": "S1 整间无设备",
+      "ok": true,
+      "detail": "got None"
+    },
+    {
+      "name": "S1 确认前 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": "got 0"
+    },
+    {
+      "name": "S1 模拟确认创建成功",
+      "ok": true,
+      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1619, 'lab_id': 8, 'lab_name': '计算机组成原理实验室', 'lab_location': '实验楼A 201', 'equipment_id': None, 'equipment_name': '', 'book_date': '2026-10-31', 'start_time': '15:00', 'end_time': '17:00', 'remark': None, 'status': 1, 'create_time': '2026-10-30T10:01:58'}}"
+    },
+    {
+      "name": "S1 新预约待审核",
+      "ok": true,
+      "detail": "status=1"
+    },
+    {
+      "name": "S1 清理取消成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 未产出确认事件",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S2 回答含追问",
+      "ok": true,
+      "detail": "answer=请问您想预约哪个实验室？另外还需要您提供具体日期和时间段，例如“2026-10-31 14:00-16:00”。"
+    },
+    {
+      "name": "S2 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3 调用了 draft_booking",
+      "ok": true,
+      "detail": "tools=['list_labs', 'list_equipment', 'draft_booking']"
+    },
+    {
+      "name": "S3 产出确认事件",
+      "ok": true,
+      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
+    },
+    {
+      "name": "S3 lab_id",
+      "ok": true,
+      "detail": "got 15 want 15"
+    },
+    {
+      "name": "S3 equipment_id",
+      "ok": true,
+      "detail": "got 17 want 17"
+    },
+    {
+      "name": "S3 book_date",
+      "ok": true,
+      "detail": "got 2026-10-31 want 2026-10-31"
+    },
+    {
+      "name": "S3 start_time",
+      "ok": true,
+      "detail": "got 09:00"
+    },
+    {
+      "name": "S3 end_time",
+      "ok": true,
+      "detail": "got 11:00"
+    },
+    {
+      "name": "S3 确认前 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3 模拟确认创建成功",
+      "ok": true,
+      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1620, 'lab_id': 15, 'lab_name': '数字电路实验室', 'lab_location': '实验楼C 102', 'equipment_id': 17, 'equipment_name': '逻辑分析仪', 'book_date': '2026-10-31', 'start_time': '09:00', 'end_time': '11:00', 'remark': None, 'status': 1, 'create_time': '2026-10-30T10:02:02'}}"
+    },
+    {
+      "name": "S3 新预约待审核",
+      "ok": true,
+      "detail": "status=1"
+    },
+    {
+      "name": "S3 清理取消成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 prebook 整间占用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 未产出确认事件",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S4 回答含不可约标记",
+      "ok": false,
+      "detail": "answer=提醒：实际能否预约以提交时的提示为准。"
+    },
+    {
+      "name": "S4 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 清理占用成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5 未产出确认事件（不重复起草）",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S5 回答汇报结果",
+      "ok": true,
+      "detail": "answer=预约已提交成功，请留意审核结果。审核通过后即可按预约时间（2026-10-31 13:00-15:00）前往实验楼A 201 使用实验室。"
+    },
+    {
+      "name": "S5 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S1 调用了 draft_booking",
+      "ok": true,
+      "detail": "tools=['list_labs', 'draft_booking']"
+    },
+    {
+      "name": "S1 产出确认事件",
+      "ok": true,
+      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
+    },
+    {
+      "name": "S1 lab_id",
+      "ok": true,
+      "detail": "got 8 want 8"
+    },
+    {
+      "name": "S1 book_date",
+      "ok": true,
+      "detail": "got 2026-10-31 want 2026-10-31"
+    },
+    {
+      "name": "S1 start_time",
+      "ok": true,
+      "detail": "got 15:00"
+    },
+    {
+      "name": "S1 end_time",
+      "ok": true,
+      "detail": "got 17:00"
+    },
+    {
+      "name": "S1 整间无设备",
+      "ok": true,
+      "detail": "got None"
+    },
+    {
+      "name": "S1 确认前 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": "got 0"
+    },
+    {
+      "name": "S1 模拟确认创建成功",
+      "ok": true,
+      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1622, 'lab_id': 8, 'lab_name': '计算机组成原理实验室', 'lab_location': '实验楼A 201', 'equipment_id': None, 'equipment_name': '', 'book_date': '2026-10-31', 'start_time': '15:00', 'end_time': '17:00', 'remark': None, 'status': 1, 'create_time': '2026-10-30T10:02:12'}}"
+    },
+    {
+      "name": "S1 新预约待审核",
+      "ok": true,
+      "detail": "status=1"
+    },
+    {
+      "name": "S1 清理取消成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S2 未产出确认事件",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S2 回答含追问",
+      "ok": true,
+      "detail": "answer=请问您想预约哪个实验室、哪一天、哪个时间段呢？告诉我实验室名称、日期（如 2026-11-02）和具体时段（如 14:00-16:00），我来帮您生成预约草稿。\n\n如果不确定选哪个，我也可以先帮您列出可预约的实验室。"
+    },
+    {
+      "name": "S2 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3 调用了 draft_booking",
+      "ok": true,
+      "detail": "tools=['list_labs', 'list_equipment', 'draft_booking']"
+    },
+    {
+      "name": "S3 产出确认事件",
+      "ok": true,
+      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
+    },
+    {
+      "name": "S3 lab_id",
+      "ok": true,
+      "detail": "got 15 want 15"
+    },
+    {
+      "name": "S3 equipment_id",
+      "ok": true,
+      "detail": "got 17 want 17"
+    },
+    {
+      "name": "S3 book_date",
+      "ok": true,
+      "detail": "got 2026-10-31 want 2026-10-31"
+    },
+    {
+      "name": "S3 start_time",
+      "ok": true,
+      "detail": "got 09:00"
+    },
+    {
+      "name": "S3 end_time",
+      "ok": true,
+      "detail": "got 11:00"
+    },
+    {
+      "name": "S3 确认前 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S3 模拟确认创建成功",
+      "ok": true,
+      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1623, 'lab_id': 15, 'lab_name': '数字电路实验室', 'lab_location': '实验楼C 102', 'equipment_id': 17, 'equipment_name': '逻辑分析仪', 'book_date': '2026-10-31', 'start_time': '09:00', 'end_time': '11:00', 'remark': None, 'status': 1, 'create_time': '2026-10-30T10:02:16'}}"
+    },
+    {
+      "name": "S3 新预约待审核",
+      "ok": true,
+      "detail": "status=1"
+    },
+    {
+      "name": "S3 清理取消成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 prebook 整间占用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 未产出确认事件",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S4 回答含不可约标记",
+      "ok": true,
+      "detail": "answer=已查询到：明天（2026-10-31）19:00–20:00 的计算机组成原理实验室已被预约，约不上。\n\n需要我帮您看看其他时段吗？告诉我具体时间段即可。"
+    },
+    {
+      "name": "S4 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S4 清理占用成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "S5 未产出确认事件（不重复起草）",
+      "ok": true,
+      "detail": "confirms=[]"
+    },
+    {
+      "name": "S5 回答汇报结果",
+      "ok": true,
+      "detail": "answer=你的预约已提交成功 ✅\n\n- 预约编号：12345\n- 实验室：计算机组成原理实验室（实验楼A 201）\n- 日期：2026-10-31（明天，星期六）\n- 时段：13:00 - 15:00\n- 状态：待审核\n\n管理员审核通过后即可按预约时间使用。待审核期间该时段会被占用；如果之后需要改时间，你可以"
+    },
+    {
+      "name": "S5 AI 未写库（预约数=0）",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "pass": 65,
+  "fail": 1,
+  "pass_rate": 0.9848484848484849,
+  "gate": {
+    "min_pass_rate": 0.9,
+    "passed": true
+  }
+}

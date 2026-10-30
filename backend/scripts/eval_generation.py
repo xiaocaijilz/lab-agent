@@ -1,0 +1,327 @@
+"""⑥① 生成侧评测：忠实度 + 答案相关性（LLM-as-judge，需真实 DeepSeek）
+
+评测"检索对了、模型却答错"的盲区：逐条用生产路径检索拼上下文 → 用线上
+同款 RAG_PROMPT_TEMPLATE 生成答案 → 再让 DeepSeek 当裁判，对
+（问题, 参考资料, 答案）三元组判忠实度与相关性。--judge-runs 2 取一致票，
+两票打架的条目剔除出指标（单独计数），降单次判分随机性。
+
+指标定义：
+  faithful  忠实度：答案里每个事实断言（数字/时间/地点/规则条款）都能在
+            参考资料中找到依据；如实说"知识库没有"也算忠实；断言了资料
+            没有的事实 = 不忠实（幻觉）
+  relevant  相关性：是否直接回答了用户问题（答非所问/只复述资料 = 不相关）
+
+为什么走纯 RAG 路径（不带工具）：
+  - rag_testset 全是静态知识问题，线上工具模式下这类问题本就不调工具，
+    纯 RAG 生成即线上行为；
+  - 脚本自拼 context（与 chat.py 同格式、同截断），"不忠实"可精确归因到
+    上下文给了什么、模型说了什么；
+  - 实时类的一致性已有 eval_tool_routing 覆盖，本评测与其分工不重叠。
+
+已知局限（报告 meta 里也写明）：judge 和被评的是同一个模型，指标是相对量
+（改代码前后对比），不是绝对质量认证。
+
+成本：每条 = 1 次生成 + judge_runs 次判分；--limit 默认 50，按 category
+分层采样（每类至少 1 条，配额按类大小分配，seed=42 确定性）。
+退出码：0 = 双指标过门槛；1 = 低于门槛；2 = 环境/数据错误（key 未配、生成全失败）。
+用法（backend 目录下，MySQL 需可用，.env 需配 LLM_API_KEY）：
+    PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_generation.py
+    PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_generation.py --limit 20
+    PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/eval_generation.py --json report.json
+"""
+import argparse
+import json
+import random
+import re
+import sys
+from datetime import date
+from pathlib import Path
+
+# 离线评测必须不依赖网络：huggingface_hub 加载缓存模型时默认会联网校验
+# etag，镜像（HF_ENDPOINT）不可达会挂死几分钟。这里强制只读本地缓存
+# （同 eval_rag.py 的坑位说明）。
+import os
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import httpx
+
+from app.config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_TIMEOUT, RAG_TOP_K
+from app.knowledge import run_sync, store
+from app.services.chat import RAG_PROMPT_TEMPLATE, SYSTEM_PROMPT_FALLBACK
+
+EVAL_DATA_DIR = Path(__file__).resolve().parent / "eval_data"
+TESTSET_PATH = EVAL_DATA_DIR / "rag_testset.json"
+
+# 判分提示词：要求只输出一行 JSON，方便解析；判定标准写死，避免裁判自由发挥。
+# 注意：内含字面量 JSON 花括号，不能用 .format()（会把 {"faithful" 当占位符
+# 解析抛 KeyError），用户数据在调用处用拼接方式追加。
+JUDGE_PROMPT = (
+    "你是严格的评测裁判。给定【用户问题】、【参考资料】（RAG 检索到的知识文档）"
+    "和【助手回答】，判断回答质量：\n"
+    "1. faithful（忠实度）：回答中每个事实断言（数字、时间、地点、规则条款等）"
+    "都必须能在参考资料中找到依据；回答如实说明\"知识库中没有相关信息\"也算忠实；"
+    "参考资料没有、回答却断言了具体事实 = 不忠实。\n"
+    "2. relevant（相关性）：回答是否直接解决了用户问题；答非所问、只复述资料却"
+    "不回答问题、绕开问题 = 不相关。\n\n"
+    "只输出一行 JSON，不要输出任何其他内容：\n"
+    '{"faithful": true或false, "violation": "faithful为false时写出具体哪个断言无依据，否则空字符串", '
+    '"relevant": true或false, "reason": "简短理由"}'
+)
+
+
+def _sample(items: list[dict], limit: int, seed: int = 42) -> list[dict]:
+    """按 category 分层采样：每类至少 1 条、配额按类大小分配，seed 固定可复现"""
+    by_cat: dict[str, list[dict]] = {}
+    for it in items:
+        by_cat.setdefault(it["category"], []).append(it)
+    if limit < len(by_cat):
+        # limit 连"每类 1 条"都装不下：随机抽 limit 个类别（确定性）
+        rng = random.Random(seed)
+        cats = rng.sample(list(by_cat), limit)
+        by_cat = {c: by_cat[c] for c in cats}
+    quota: dict[str, int] = {}
+    for c, v in by_cat.items():
+        quota[c] = min(len(v), max(1, limit * len(v) // len(items)))
+    # 每类保底 1 会让总额超 limit：从配额最大的类开始逐条减
+    while sum(quota.values()) > limit:
+        c = max((c for c in quota if quota[c] > 1), key=lambda c: quota[c])
+        quota[c] -= 1
+    rng = random.Random(seed)
+    picked: list[dict] = []
+    for c, pool in by_cat.items():
+        rng.shuffle(pool)
+        picked += pool[: quota[c]]
+    if len(picked) < limit:
+        # 配额全保底仍不足（类数少但 limit 大）：从全量剩余里随机补齐
+        used = {id(it) for it in picked}
+        rest = [it for it in items if id(it) not in used]
+        rng.shuffle(rest)
+        picked += rest[: limit - len(picked)]
+    return picked
+
+
+def _call_llm(client: httpx.Client, messages: list[dict], timeout: float) -> str:
+    """非流式调 DeepSeek；非 200 抛异常（带上游片段），由调用方决定 SKIP 还是退出"""
+    resp = client.post(
+        f"{LLM_BASE_URL}/chat/completions",
+        json={"model": LLM_MODEL, "messages": messages},
+        headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+    )
+    if resp.status_code != 200:
+        body = resp.text[:300]
+        raise RuntimeError(f"DeepSeek 返回 {resp.status_code}: {body}")
+    return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+
+
+def _parse_judge(text: str) -> dict:
+    """解析裁判输出的 JSON；带 ```json 围栏也能解析；缺字段/非布尔抛异常"""
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError(f"判分输出无 JSON：{text[:120]!r}")
+    data = json.loads(m.group(0))
+    if not isinstance(data.get("faithful"), bool) or not isinstance(data.get("relevant"), bool):
+        raise ValueError(f"判分 JSON 缺布尔字段：{text[:200]!r}")
+    return data
+
+
+def _majority(votes: list[bool]) -> bool | None:
+    """一致票取多数；两票打架返回 None（剔除出指标）"""
+    return votes[0] if all(v == votes[0] for v in votes) else None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="⑥① RAG 生成侧评测（LLM-as-judge）")
+    ap.add_argument("--testset", default=str(TESTSET_PATH), help="测试集路径")
+    ap.add_argument("--no-sync", action="store_true", help="跳过 run_sync，直接用现有索引")
+    ap.add_argument("--limit", type=int, default=50, help="采样条数（分层采样，默认 50）")
+    ap.add_argument("--judge-runs", type=int, default=2, help="每条判分次数（一致票，默认 2）")
+    ap.add_argument("--min-faithful", type=float, default=0.90, help="忠实度门槛（默认 0.90）")
+    ap.add_argument("--min-relevant", type=float, default=0.90, help="相关性门槛（默认 0.90）")
+    ap.add_argument("--json", default="", help="把报告 dict 写入该 JSON 文件")
+    args = ap.parse_args()
+
+    if not LLM_API_KEY:
+        print("FAIL 未配置 LLM_API_KEY（backend/.env）")
+        return 2
+    if not Path(args.testset).is_file():
+        print(f"FAIL 测试集不存在：{args.testset}（先跑 gen_rag_testset.py）")
+        return 2
+    items = json.loads(Path(args.testset).read_text(encoding="utf-8"))["items"]
+
+    if not args.no_sync:
+        print("同步知识库（首次会加载嵌入模型，请稍候）…")
+        run_sync()
+
+    sample = _sample(items, args.limit)
+    calls = len(sample) * (1 + args.judge_runs)
+    print(f"生成评测开始：{len(sample)}/{len(items)} 条（分层采样 seed=42）× "
+          f"(1 生成 + {args.judge_runs} 判分) = {calls} 次 DeepSeek 调用"
+          f"（约 {calls * 8} 秒）")
+
+    client = httpx.Client(trust_env=False)
+    rows, skips = [], {"gen_failed": [], "judge_parse": [], "disagree_faithful": [], "disagree_relevant": []}
+    try:
+        for item in sample:
+            query, category = item["query"], item["category"]
+            print(f"\n[{item['id']}] {category}  {query}")
+
+            # 检索 + 拼上下文：格式/截断与 chat.py 完全一致（800 字上限）
+            hits = store.retrieve(query, RAG_TOP_K)
+            if hits:
+                context = "\n\n".join(f"【{title}】\n{body[:800]}" for title, body in hits)
+                system = RAG_PROMPT_TEMPLATE.format(context=context)
+            else:
+                # 没命中 → 线上会走降级提示词，评测也照走（context 记为检索无命中）
+                context, system = "", SYSTEM_PROMPT_FALLBACK
+
+            # 生成：与线上同一套 system 提示词（评测的必须是线上行为）
+            try:
+                answer = _call_llm(client, [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": query},
+                ], LLM_TIMEOUT)
+            except Exception as e:  # noqa: BLE001
+                print(f"  生成失败（跳过）：{e}")
+                skips["gen_failed"].append({"id": item["id"], "error": str(e)[:200]})
+                continue
+            print(f"  答：{answer[:100]}{'…' if len(answer) > 100 else ''}")
+
+            # 判分：judge_runs 次取一致票
+            runs = []
+            judge_msg = (
+                JUDGE_PROMPT
+                + "\n\n【用户问题】\n" + query
+                + "\n\n【参考资料】\n" + (context or "（检索无命中，无参考资料）")
+                + "\n\n【助手回答】\n" + answer
+            )
+            for r in range(args.judge_runs):
+                try:
+                    verdict = _parse_judge(_call_llm(client, [{
+                        "role": "user",
+                        "content": judge_msg,
+                    }], LLM_TIMEOUT))
+                except Exception as e:  # noqa: BLE001
+                    print(f"  judge r{r} 失败（跳过本条）：{e}")
+                    skips["judge_parse"].append({"id": item["id"], "run": r, "error": str(e)[:200]})
+                    break
+                runs.append(verdict)
+                print(f"  judge r{r}: faithful={verdict['faithful']} "
+                      f"relevant={verdict['relevant']}  {verdict.get('reason', '')[:60]}")
+            if len(runs) < args.judge_runs:
+                continue
+
+            fv = _majority([v["faithful"] for v in runs])
+            rv = _majority([v["relevant"] for v in runs])
+            if fv is None:
+                skips["disagree_faithful"].append(item["id"])
+            if rv is None:
+                skips["disagree_relevant"].append(item["id"])
+            rows.append({
+                "id": item["id"], "query": query, "category": category,
+                "context_titles": [t for t, _ in hits],
+                "answer": answer,
+                "judge_runs": runs,
+                "faithful": fv, "relevant": rv,
+            })
+            print(f"  判定: faithful={fv} relevant={rv}")
+    finally:
+        client.close()
+
+    # ---------- 汇总 ----------
+    scored_f = [r for r in rows if r["faithful"] is not None]
+    scored_r = [r for r in rows if r["relevant"] is not None]
+    faithful_rate = sum(r["faithful"] for r in scored_f) / len(scored_f) if scored_f else 0.0
+    relevant_rate = sum(r["relevant"] for r in scored_r) / len(scored_r) if scored_r else 0.0
+
+    by_category: dict[str, dict] = {}
+    for r in rows:
+        c = by_category.setdefault(r["category"], {"n": 0, "faithful": [], "relevant": []})
+        c["n"] += 1
+        if r["faithful"] is not None:
+            c["faithful"].append(r["faithful"])
+        if r["relevant"] is not None:
+            c["relevant"].append(r["relevant"])
+
+    print("\n==== 生成侧评测报告 ====")
+    print(f"样本 {len(sample)}/{len(items)} 条；judge={LLM_MODEL} × {args.judge_runs} 票；"
+          f"生成成功 {len(rows)} 条")
+    print(f"忠实度: {sum(r['faithful'] for r in scored_f)}/{len(scored_f)} = {faithful_rate:.3f}")
+    print(f"相关性: {sum(r['relevant'] for r in scored_r)}/{len(scored_r)} = {relevant_rate:.3f}")
+    if any(skips.values()):
+        print(f"剔除: 生成失败 {len(skips['gen_failed'])} / 判分解析失败 {len(skips['judge_parse'])} / "
+              f"忠实度打架 {len(skips['disagree_faithful'])} / 相关性打架 {len(skips['disagree_relevant'])}")
+
+    print("\n| 分类 | 条数 | 忠实率 | 相关率 |")
+    print("|---|---|---|---|")
+    for cat, c in sorted(by_category.items()):
+        fr = sum(c["faithful"]) / len(c["faithful"]) if c["faithful"] else None
+        rr = sum(c["relevant"]) / len(c["relevant"]) if c["relevant"] else None
+        print(f"| {cat} | {c['n']} | {fr if fr is None else f'{fr:.3f}'} | "
+              f"{rr if rr is None else f'{rr:.3f}'} |")
+
+    # 不忠实样例单独列出（最值得人看的部分）
+    bad = [r for r in rows if r["faithful"] is False or r["relevant"] is False]
+    if bad:
+        print(f"\n== 不合格样例（共 {len(bad)} 条）==")
+        for r in bad:
+            print(f"\n- [{r['id']}] {r['query']}")
+            print(f"  参考资料: {r['context_titles']}")
+            print(f"  答案: {r['answer'][:200]}")
+            for v in r["judge_runs"]:
+                if not v["faithful"]:
+                    print(f"  不忠实: {v['violation']}")
+                if not v["relevant"]:
+                    print(f"  不相关: {v['reason']}")
+
+    # 生成失败但检索全失败的情况：环境错误而不是质量差，退出码 2
+    if len(rows) == 0 and skips["gen_failed"]:
+        print("\nFAIL 全部生成失败，检查 LLM_API_KEY / 网络")
+        return 2
+
+    passed = faithful_rate >= args.min_faithful and relevant_rate >= args.min_relevant
+    print(f"\n==== 结论：faithful={faithful_rate:.3f}（门槛 {args.min_faithful:.2f}）"
+          f" 且 relevant={relevant_rate:.3f}（门槛 {args.min_relevant:.2f}）"
+          f"→ {'通过 ✅' if passed else '不通过 ❌'} ====")
+
+    if args.json:
+        report = {
+            "testset": str(Path(args.testset)),
+            "meta": {
+                "judge_model": LLM_MODEL,
+                "judge_runs": args.judge_runs,
+                "sample_seed": 42,
+                "sampled": len(sample),
+                "total": len(items),
+                "generated_at": date.today().isoformat(),
+                "note": "judge 与被评模型相同（self-judge）：指标是相对量，用于改代码前后对比，非绝对质量认证",
+            },
+            "totals": {"faithful_rate": faithful_rate, "relevant_rate": relevant_rate,
+                       "scored_faithful": len(scored_f), "scored_relevant": len(scored_r)},
+            "by_category": {
+                cat: {"n": c["n"],
+                      "faithful_rate": (sum(c["faithful"]) / len(c["faithful"]) if c["faithful"] else None),
+                      "relevant_rate": (sum(c["relevant"]) / len(c["relevant"]) if c["relevant"] else None)}
+                for cat, c in by_category.items()
+            },
+            "skips": {k: (v if k in ("gen_failed", "judge_parse") else len(v)) for k, v in skips.items()},
+            "bad": [{"id": r["id"], "query": r["query"], "faithful": r["faithful"],
+                     "relevant": r["relevant"], "answer": r["answer"][:400],
+                     "context_titles": r["context_titles"]} for r in bad],
+            "gate": {"min_faithful": args.min_faithful, "min_relevant": args.min_relevant,
+                     "passed": passed},
+        }
+        Path(args.json).write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"报告已写入 {args.json}")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

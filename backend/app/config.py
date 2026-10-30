@@ -92,6 +92,18 @@ JAVA_BASE_URL = os.getenv("JAVA_BASE_URL", "http://127.0.0.1:8000")
 # 工具调用总开关：0 = 回到纯 RAG 模式（排查问题时快速降级），1 = 开启
 TOOL_ENABLED = os.getenv("TOOL_ENABLED", "1") == "1"
 
+# ========== ⑥ 查询改写（多轮指代消解）配置 ==========
+# 多轮对话中最后一条消息含指代词（它/那/这里…）且带历史时，检索前先让
+# LLM 把指代改写成完整查询；失败降级为原文。0 = 关闭（每条检索查询都省
+# 这一次 LLM 调用，排查问题或省钱时用）
+QUERY_REWRITE_ENABLED = os.getenv("QUERY_REWRITE_ENABLED", "1") == "1"
+
 # 单次对话最多跑几轮工具调用（每轮 = 模型发起 N 个 tool_call + 全部执行），
 # 超过后强制让模型基于已有信息直接回答
 MAX_TOOL_ROUNDS = int(os.getenv("MAX_TOOL_ROUNDS", "3"))
+
+# ========== ④ AI 预约草稿（human-in-the-loop）配置 ==========
+# 开启后模型可调用 draft_booking 起草预约（内嵌预检、只起草不写库）；
+# 真正写库必须由用户在前端确认框点"确认"后，由前端调 Java 接口完成。
+# 0 = 关闭（回到 ⑤ 的"只能查不能约"模式）
+BOOKING_DRAFT_ENABLED = os.getenv("BOOKING_DRAFT_ENABLED", "1") == "1"

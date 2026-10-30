@@ -11,7 +11,7 @@
  *   2. 401 时清登录态、踢回登录页（token 过期时点发送会走到这里）
  *
  * 两条响应路径靠响应头 content-type 区分（与后端 api/chat.py 约定）：
- *   text/event-stream → 流式事件：{type: "delta"|"tool"|"done"|"error", ...}
+ *   text/event-stream → 流式事件：{type: "delta"|"tool"|"confirm_booking"|"done"|"error", ...}
  *   其他（JSON）       → 开流之前就失败了（503 未配 key / 401 / 422），
  *                        按全站统一格式 {code, message, data} 取 message 提示
  */
@@ -25,12 +25,17 @@ import router from '@/router'
  * @param {Object} handlers
  * @param {AbortSignal} handlers.signal  停止生成时 abort 用的信号
  * @param {(text: string) => void} handlers.onDelta   每收到一段回答增量
- * @param {(evt: {name: string, status: 'start'|'done'}) => void} handlers.onTool
+ * @param {(evt: {name: string, status: 'start'|'done', args?: Object}) => void} handlers.onTool
  *   ⑤ 工具调用进度：AI 查询实时预约数据时后端推 tool 事件，界面显示状态行
+ * @param {(payload: Object) => void} handlers.onConfirmBooking
+ *   ④ 预约草稿预检通过：后端推 confirm_booking 事件，payload 字段名对齐
+ *   Java POST /api/booking 请求体（lab_id/equipment_id/book_date/start_time/
+ *   end_time/remark + lab_name 等展示字段），页面弹确认框，用户确认后调
+ *   createBooking 真正提交
  * @param {() => void} handlers.onDone   回答正常结束
  * @param {(message: string) => void} handlers.onError 失败提示（开流前 JSON 错误 / 流中途 error 事件都走这里）
  */
-export async function streamChat(messages, { signal, onDelta, onTool, onDone, onError }) {
+export async function streamChat(messages, { signal, onDelta, onTool, onConfirmBooking, onDone, onError }) {
   let res
   try {
     res = await fetch('/api/chat', {
@@ -93,6 +98,7 @@ export async function streamChat(messages, { signal, onDelta, onTool, onDone, on
         }
         if (evt.type === 'delta') onDelta(evt.content)
         else if (evt.type === 'tool') onTool?.(evt)
+        else if (evt.type === 'confirm_booking') onConfirmBooking?.(evt.payload)
         else if (evt.type === 'done') {
           finished = true
           onDone()

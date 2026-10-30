@@ -17,6 +17,8 @@
 import asyncio
 import json
 import logging
+import re
+from datetime import date
 
 import httpx
 
@@ -26,6 +28,7 @@ from app.config import (
     LLM_MODEL,
     LLM_TIMEOUT,
     MAX_TOOL_ROUNDS,
+    QUERY_REWRITE_ENABLED,
     RAG_ENABLED,
     RAG_TOP_K,
     TOOL_ENABLED,
@@ -72,8 +75,21 @@ def _build_system_prompt(context: str | None) -> str:
 # ⑤ 工具模式提示词：RAG 资料照常注入（静态知识），实时数据必须走工具。
 # 规则 2 保留"以提交时提示为准"的兜底措辞——快照查询和提交之间可能有并发预约。
 # 注意：工具返回的 rule/reason 是 createBooking 同款中文文案，模型可以原样转述。
+_WEEKDAYS = "一二三四五六日"
+
+
+def _today_cn() -> str:
+    """当天日期（中文星期）：DeepSeek 没有可靠系统时钟，"今天/明天/周几"
+    换算全靠它。不注入的话模型会猜日期，猜错就把预约日期算到过去
+    （④ 评测实测 S1/S3/S4 因此全挂，check_availability 返回"预约日期不能早于今天"）。"""
+    today = date.today()
+    return f"{today.isoformat()}（星期{_WEEKDAYS[today.weekday()]}）"
+
+
 TOOL_PROMPT_TEMPLATE = (
     "你是智能实验室预约系统的助手，请遵守以下规则：\n"
+    "0. 当前日期是 {today}。用户说的今天/明天/后天/周几必须以这个日期为基准"
+    "换算成 YYYY-MM-DD，禁止凭空猜日期；用户没说明是哪天时先追问。\n"
     "1. 静态知识（预约流程、规则、开放时间、设备使用说明、安全规范）优先依据下方【参考资料】回答，"
     "回答要简洁、用中文；只围绕用户问题回答，参考资料中与问题无关的内容不要展开介绍。\n"
     "2. 实时预约情况（某天某时段能不能约、是否约满、剩余数量）必须调用工具查询："
@@ -86,14 +102,102 @@ TOOL_PROMPT_TEMPLATE = (
     "具体日期，不要直接传“今天”这种中文），格式错误接口会拒绝。\n"
     "3. 工具返回的实时结果与【参考资料】冲突时，以工具返回的实时结果为准。\n"
     "4. 参考资料没有覆盖、工具也查不到的问题，如实说明并引导用户到 实验室列表/预约 页面查看。\n"
-    "5. 回答中不要出现“资料1”这类编号。\n\n"
+    "5. 回答中不要出现“资料1”这类编号。\n"
+    "6. 用户明确表达预约意图（“帮我约/想预约/提交预约”）时，调用 draft_booking 生成预约草稿：\n"
+    "   - 实验室/设备名称先用 list_labs / list_equipment 解析成 ID；\n"
+    "   - 日期与时间必须来自用户原话并换算成 YYYY-MM-DD / HH:mm——用户没给的日期、时段、设备等任何信息，先追问，禁止编造；\n"
+    "   - draft_booking 会自动预检并只生成草稿、不真正提交；预检不通过时必须先明确说明该时段不可预约并转述预检原因（如“已被预约”），再给用户建议（④ 评测 S4 实测：模型只问“要不要查其他时段”而不说原因，用户会一头雾水）。\n"
+    "7. 对话里出现以“（系统：”开头的消息时，说明用户在确认框里的操作结果已经发生（预约已创建/已取消/提交失败），直接基于该结果向用户汇报，不要再调用 draft_booking，也不要再追问。\n\n"
     "【参考资料】\n{context}"
 )
 
 
 def _build_tool_prompt(context: str | None) -> str:
     """工具模式：有资料注入 RAG 资料，没有（RAG 关闭/未命中）也允许工具查询"""
-    return TOOL_PROMPT_TEMPLATE.format(context=context or "（知识库暂无资料）")
+    return TOOL_PROMPT_TEMPLATE.format(
+        context=context or "（知识库暂无资料）", today=_today_cn()
+    )
+
+
+# ④ 草稿预检通过后推给用户的固定文案（confirm_booking 事件之前）：
+# 这轮不再调 LLM——预约参数已结构化，用户在确认框里核对即可
+DRAFT_CONFIRM_TEXT = "好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
+
+
+# ---------- ⑥ 查询改写（多轮指代消解） ----------
+# 检索只用最后一条用户消息当查询（见 stream_chat），多轮对话里"它明天几点
+# 开门"这类指代会检索失败。触发条件苛刻：必须带历史 + 末句含指代词，才多
+# 花一次 LLM 调用做改写——普通消息零开销。正则故意不含"该"（"应该/该校"
+# 误触发太多），多字词排前面保证先匹配长词。
+REWRITE_RE = re.compile(r"这个|那个|这里|那里|这些|那些|它|她|他|这|那")
+
+REWRITE_PROMPT = (
+    "把【对话历史】里最后一条用户消息改写成不依赖历史也能独立理解的问题。"
+    "改写规则：\n"
+    "1. 把指代词（它/她/他/这/那/这里等）替换成历史中提到的具体名称（实验室/设备/事物）。\n"
+    "2. 不要补充用户没提到的信息；不要换算日期（今天/明天保持原样）；不要回答问题。\n"
+    "3. 只输出改写后的问题，一行，不要任何解释。"
+)
+
+
+def _needs_rewrite(pairs: list[tuple[str, str]], last: str) -> bool:
+    """是否有改写必要：有历史 + 末句含指代词（评测脚本也用同一判定，保证与线上一致）"""
+    return len(pairs) > 1 and bool(last) and bool(REWRITE_RE.search(last))
+
+
+def rewrite_query_sync(pairs: list[tuple[str, str]], last: str) -> str:
+    """同步查询改写：pairs 为 [(role, content), ...] 按时间序，last 是末条用户消息。
+
+    失败、超时、输出为空或超长，一律返回原文——改写是锦上添花，绝不能拖垮
+    检索。供 stream_chat 丢线程池调用（不阻塞事件循环），也供评测脚本
+    （eval_rag）离线复用，保证评测的改写与线上同一套提示词和判定。
+    """
+    history_pairs = pairs[:-1] if pairs and pairs[-1][1] == last else pairs
+    history = "\n".join(f"{'用户' if r == 'user' else '助手'}：{c}" for r, c in history_pairs)
+    try:
+        # trust_env=False：同 stream_chat，服务内部调用不跟随系统代理
+        with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0),
+                          trust_env=False) as client:
+            resp = client.post(
+                f"{LLM_BASE_URL}/chat/completions",
+                json={
+                    "model": LLM_MODEL,
+                    "messages": [
+                        {"role": "system", "content": REWRITE_PROMPT},
+                        {"role": "user",
+                         "content": f"【对话历史】\n{history}\n\n最后一条用户消息：{last}\n请改写："},
+                    ],
+                },
+                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+            )
+        if resp.status_code != 200:
+            logger.warning("查询改写返回 %s，用原文", resp.status_code)
+            return last
+        rewritten = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        if not rewritten or len(rewritten) > 200:
+            return last
+        if rewritten != last:
+            logger.info("查询改写: %r → %r", last, rewritten)
+        return rewritten
+    except Exception:
+        logger.exception("查询改写失败，用原文")
+        return last
+
+
+async def _last_user_query(messages: list[ChatMessage]) -> str:
+    """取最后一条用户消息当检索查询；多轮指代时先改写。
+
+    和 retrieve 一样丢线程池：改写要等一次 LLM 往返（最长 10s），
+    同步调用会卡住事件循环。
+    """
+    last = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    pairs = [(m.role, m.content) for m in messages if m.role in ("user", "assistant")]
+    if QUERY_REWRITE_ENABLED and _needs_rewrite(pairs, last):
+        try:
+            return await asyncio.to_thread(rewrite_query_sync, pairs, last)
+        except Exception:
+            logger.exception("查询改写异常，用原文")
+    return last
 
 
 def _sse(data: dict) -> str:
@@ -216,10 +320,24 @@ async def _run_tool_loop(
         conv.append({"role": "assistant", "content": msg.get("content"), "tool_calls": tool_calls})
         for tc in tool_calls:
             name = tc["function"]["name"]
-            yield _sse({"type": "tool", "name": name, "status": "start"})
-            result = await execute_tool(name, parse_tool_arguments(tc), auth_header, client)
+            arguments = parse_tool_arguments(tc)
+            # ④ args 进 SSE 事件：预约流程评测靠它断言"模型到底传了什么参数"
+            yield _sse({"type": "tool", "name": name, "status": "start", "args": arguments})
+            result = await execute_tool(name, arguments, auth_header, client)
             yield _sse({"type": "tool", "name": name, "status": "done"})
             conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+            # ④ 草稿预检通过 → 推确认事件并结束本轮，等前端把用户在确认框
+            # 里的操作结果作为新消息发回来（无状态恢复，见计划文档 ④）
+            if name == "draft_booking":
+                try:
+                    draft = json.loads(result)
+                except (ValueError, TypeError):
+                    draft = {}
+                if draft.get("draft_ok") and draft.get("payload"):
+                    yield _sse({"type": "delta", "content": DRAFT_CONFIRM_TEXT})
+                    yield _sse({"type": "confirm_booking", "payload": draft["payload"]})
+                    yield _sse({"type": "done"})
+                    return
 
     # 轮次耗尽：加一句系统指令强制收口，让模型基于已有信息直接回答
     conv.append({"role": "user", "content": "（系统提示：工具调用次数已达上限，请基于已有信息直接回答）"})
@@ -241,16 +359,21 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
 
     产出的事件（与前端 chat.js 约定的协议）：
         {"type": "delta", "content": "..."}   一段回答增量
-        {"type": "tool", "name": "...",       ⑤ 工具调用进度（start 开始 / done 结束）
-         "status": "start"|"done"}
+        {"type": "tool", "name": "...",       ⑤ 工具调用进度（start 开始 / done 结束；
+         "status": "start"|"done",             ④ 起 start 事件带 args 参数，供预约评测断言）
+         "args": {...}}
+        {"type": "confirm_booking",           ④ 预约草稿预检通过：前端收到后弹确认框，
+         "payload": {...}}                     用户确认才真正提交（payload 字段名对齐
+                                              Java POST /api/booking 请求体）
         {"type": "done"}                      正常结束
         {"type": "error", "message": "..."}   中途失败（前端保留已收到的内容）
     """
     # RAG 检索：只取最后一条用户消息（当前问题）当查询——历史对话不进检索，
-    # 避免之前聊过的话题把召回带偏。嵌入是 CPU 密集操作，放 to_thread 里跑
-    # 不阻塞事件循环；检索失败/没命中都降级成纯 LLM 模式（fallback 提示词）。
+    # 避免之前聊过的话题把召回带偏；⑥ 多轮指代（"它/那"）会先改写再检索。
+    # 嵌入是 CPU 密集操作，放 to_thread 里跑不阻塞事件循环；检索失败/没命中
+    # 都降级成纯 LLM 模式（fallback 提示词）。
     context = None
-    query = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    query = await _last_user_query(messages)
     if RAG_ENABLED and query:
         try:
             hits = await asyncio.to_thread(retrieve, query[:500], RAG_TOP_K)
@@ -262,7 +385,12 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
             context = "\n\n".join(f"【{title}】\n{body[:800]}" for title, body in hits)
 
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=10.0, read=LLM_TIMEOUT, write=30.0, pool=10.0)
+        # trust_env=False 必须显式关：Windows 上 httpx 默认读系统代理
+        # （注册表），开了 Clash 系统代理后 127.0.0.1 回环请求也会被劫持
+        # 到代理 → 工具调用 Java 8000 拿到 502 → 聊天降级。服务内部调用
+        # 只走直连，绝不跟随环境代理。
+        timeout=httpx.Timeout(connect=10.0, read=LLM_TIMEOUT, write=30.0, pool=10.0),
+        trust_env=False,
     ) as client:
         # ⑤ 工具模式：开启且有用户 token 时先走工具循环（实时数据）
         if TOOL_ENABLED and auth_header:

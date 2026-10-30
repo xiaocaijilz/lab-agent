@@ -31,6 +31,14 @@ _manual_docs: list[tuple[str, str]] = []
 # 里提取，给"实验室全名精确命中兜底"用——见 retrieve()
 _all_docs: dict[str, tuple[str, str]] = {}
 _lab_names: list[str] = []
+# 名称匹配模式（模式串, 实验室全名）：全名 + 去"实验室"后缀的简称 + 手工别名。
+# 用户只敲"计组"或省掉"实验室"后缀时，全名子串匹配静默失效（向量召回
+# 实测只是险进 top-5），这些模式给名字 boost 补充精确信号。
+_lab_patterns: list[tuple[str, str]] = []
+
+# 实验室简称别名表：别名 → 全名里含有的词（对应实验室不存在时不生效）。
+# 课程俗称（"计组"）是向量模型学不来的，只能手工维护。
+LAB_ALIASES = {"计组": "计算机组成原理"}
 
 
 def _ensure_init() -> bool:
@@ -71,11 +79,20 @@ def refresh_cache(docs: list) -> None:
     都刷新，否则重启后"跳过重建"的那一次名字兜底会失效。人工文档名单
     也在这里刷——rebuild() 跳过时（指纹没变）恒追加保证不能跟着失效。
     """
-    global _all_docs, _lab_names, _manual_docs
+    global _all_docs, _lab_names, _lab_patterns, _manual_docs
     _all_docs = {d.id: (d.title, d.body) for d in docs}
     _lab_names = [
         d.title.removesuffix(" 开放时间") for d in docs if d.id.startswith("hours_")
     ]
+    _lab_patterns = []
+    for name in _lab_names:
+        _lab_patterns.append((name, name))
+        stem = name.removesuffix("实验室")
+        if stem and stem != name:
+            _lab_patterns.append((stem, name))
+        for alias, stem_key in LAB_ALIASES.items():
+            if stem_key in name:
+                _lab_patterns.append((alias, name))
     _manual_docs = [(d.title, d.body) for d in docs if d.source == "manual"]
 
 
@@ -142,13 +159,13 @@ def retrieve(query: str, top_k: int) -> list[tuple[str, str]]:
             ((metadatas[i] or {}).get("title", ""), documents[i])
             for i in range(len(documents))
         ]
-        # 兜底：问题里出现实验室全名 → 把该实验室的文档补进结果。
+        # 兜底：问题里出现实验室名（全名/简称/别名）→ 把该实验室的文档补进结果。
         # 向量召回对"XX实验室几点关门"这类短实体问句不够稳（实测会把
-        # 别的实验室概况排到前面），而全名字符串匹配是零成本的精确信号，
+        # 别的实验室概况排到前面），而名字字符串匹配是零成本的精确信号，
         # 补上能保证实体类问题必中。开放时间/概况优先，最多补 4 条防上下文过长。
         boosted: list[tuple[int, str, str]] = []
-        for name in _lab_names:
-            if name and name in query:
+        for pattern, name in _lab_patterns:
+            if pattern and pattern in query:
                 for doc_id, (title, body) in _all_docs.items():
                     if name not in title:
                         continue
@@ -164,12 +181,14 @@ def retrieve(query: str, top_k: int) -> list[tuple[str, str]]:
         hits += [(title, body) for _, title, body in boosted[:4]]
         # 兜底：聚合类问题（"有几个/有哪些实验室"）→ 补总览文档。
         # 语义 top-5 对聚合问题给的是"最相关的 5 条"而不是清单，只靠
-        # 召回永远拼不出全量；总览文档含"共 N 个"和全部名称，关键词
-        # 触发后直接补上，数量/列表类问题必中。
+        # 召回永远拼不出全量；总览文档含"共 N 个"和全部名称（每行还带
+        # 开放时间与容量），关键词触发后直接补上，数量/列表/最高级
+        # （"哪个实验室关门最晚"）类问题必中。"最"单独成词是因为
+        # 形容词枚举不完，总览文档对任何最高级问题都是正收益的上下文。
         overview = _all_docs.get("overview")
         if overview and any(
             kw in query
-            for kw in ("几个", "多少", "哪些", "所有", "全部", "一共", "共有", "有哪些", "总览")
+            for kw in ("几个", "多少", "哪些", "所有", "全部", "一共", "共有", "有哪些", "总览", "最")
         ):
             if not any(h[0] == overview[0] for h in hits):
                 hits.append(overview)

@@ -16,14 +16,19 @@
     <div ref="bodyRef" class="chat-body">
       <el-empty v-if="messages.length === 0" description="我是智能实验室预约助手，可以问我预约流程等问题" />
       <div v-for="(msg, i) in messages" :key="i" class="msg-row" :class="msg.role === 'user' ? 'is-user' : 'is-assistant'">
-        <!-- 头像在 DOM 里统一放气泡前面，视觉位置由 CSS 决定：
-             助手行正常排列 → 头像在气泡左边；
-             用户行 row-reverse 倒序 → 头像被推到最右边（提问者头像在提问的右边）。
-             用户绿色 UserFilled、助手蓝色 ChatDotRound，一眼分清谁在说话 -->
-        <el-avatar :size="32" :icon="msg.role === 'user' ? UserFilled : ChatDotRound" class="msg-avatar" :class="msg.role" />
-        <!-- 气泡：用户整块靠右蓝底白字，助手靠左白底深字；
-             pre-line 保留换行（回答里常有多行）；错误消息加红色左边框提示 -->
-        <div class="bubble" :class="{ 'is-error': msg.error }">{{ msg.content }}<span v-if="msg.streaming" class="cursor">▍</span></div>
+        <!-- ④ 系统记录（确认框的操作结果回传）：不渲染成对话气泡，
+             居中灰字一行带过——它不是模型说的话，是流程状态 -->
+        <div v-if="msg.systemNote" class="sys-note">{{ msg.content }}</div>
+        <template v-else>
+          <!-- 头像在 DOM 里统一放气泡前面，视觉位置由 CSS 决定：
+               助手行正常排列 → 头像在气泡左边；
+               用户行 row-reverse 倒序 → 头像被推到最右边（提问者头像在提问的右边）。
+               用户绿色 UserFilled、助手蓝色 ChatDotRound，一眼分清谁在说话 -->
+          <el-avatar :size="32" :icon="msg.role === 'user' ? UserFilled : ChatDotRound" class="msg-avatar" :class="msg.role" />
+          <!-- 气泡：用户整块靠右蓝底白字，助手靠左白底深字；
+               pre-line 保留换行（回答里常有多行）；错误消息加红色左边框提示 -->
+          <div class="bubble" :class="{ 'is-error': msg.error }">{{ msg.content }}<span v-if="msg.streaming" class="cursor">▍</span></div>
+        </template>
       </div>
     </div>
 
@@ -60,10 +65,11 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { h, nextTick, onMounted, ref, watch } from 'vue'
 import { ChatDotRound, Loading, UserFilled } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { streamChat } from '@/api/chat'
+import { createBooking } from '@/api/booking'
 import { getUserInfo } from '@/utils/auth'
 
 // ============ 状态 ============
@@ -85,6 +91,7 @@ const TOOL_LABELS = {
   check_availability: '正在查询实时预约情况…',
   list_labs: '正在查询实验室列表…',
   list_equipment: '正在查询设备信息…',
+  draft_booking: '正在准备预约信息…',
 }
 
 // ============ 历史记录（localStorage） ============
@@ -97,11 +104,12 @@ const HISTORY_MAX = 30
 // 发给后端的历史条数：比后端 schema 的 20 条上限少 1，留位置给本次新问题
 const SEND_HISTORY = 19
 
-/** 把消息列表里"值得留"的挑出来存盘：正在生成中 / 出错的消息都不落盘 */
+/** 把消息列表里"值得留"的挑出来存盘：正在生成中 / 出错的消息都不落盘。
+ *  systemNote 标记一起存：刷新后系统记录仍渲染成居中灰字，不会变回气泡 */
 function saveHistory() {
   const clean = messages.value
     .filter((m) => !m.streaming && !m.error && m.content)
-    .map(({ role, content }) => ({ role, content }))
+    .map(({ role, content, systemNote }) => ({ role, content, systemNote }))
   // 超了上限裁掉最旧的：聊得越长越不能无限占 localStorage
   localStorage.setItem(HISTORY_KEY(), JSON.stringify(clean.slice(-HISTORY_MAX)))
 }
@@ -134,53 +142,117 @@ async function send() {
   if (!text || streaming.value) return
   input.value = ''
 
-  // 1. 历史只取"干净"的最近 19 条（正在生成中/出错的、空的都剔除），
-  //    加上本条新问题正好 20 条，和后端 schema 上限对齐，不会触发 422
+  // 历史只取"干净"的最近 19 条（正在生成中/出错的、空的都剔除），
+  // 加上本条新问题正好 20 条，和后端 schema 上限对齐，不会触发 422
   const history = messages.value
     .filter((m) => !m.streaming && !m.error && m.content)
     .slice(-SEND_HISTORY)
     .map(({ role, content }) => ({ role, content }))
 
-  // 2. 界面先显示：用户消息 + 一个空的助手占位（回答逐字填进去）
   messages.value.push({ role: 'user', content: text })
+  scrollToBottom()
+  await runStream([...history, { role: 'user', content: text }])
+}
+
+/** 一次流式请求的公共逻辑：占位气泡 → streamChat → 各回调更新界面。
+ *  send（用户提问）和 followUp（确认框结果回传）共用。 */
+async function runStream(history) {
+  // 界面先放一个空的助手占位（回答逐字填进去）
   messages.value.push({ role: 'assistant', content: '', streaming: true })
   streaming.value = true
   scrollToBottom()
 
-  // 3. 发起流式请求：placeholder 就是占位气泡，收到增量往它的 content 上追加
   const placeholder = messages.value[messages.value.length - 1]
   abortController = new AbortController()
-  await streamChat(
-    [...history, { role: 'user', content: text }],
-    {
-      signal: abortController.signal,
-      onDelta: (delta) => {
-        placeholder.content += delta
-        scrollToBottom()
-      },
-      // ⑤ 工具调用进度：start 显示"正在查询…"，done 清掉状态行
-      onTool: (evt) => {
-        toolStatus.value = evt.status === 'start'
-          ? (TOOL_LABELS[evt.name] || '正在查询实时数据…')
-          : ''
-      },
-      onDone: () => {
-        placeholder.streaming = false
-        streaming.value = false
-        toolStatus.value = ''
-      },
-      onError: (message) => {
-        // 已有部分内容时把错误提示追加成一行（保留半截回答）；否则整条就是提示
-        placeholder.content = placeholder.content
-          ? `${placeholder.content}\n\n⚠ ${message}`
-          : `⚠ ${message}`
-        placeholder.streaming = false
-        placeholder.error = true
-        streaming.value = false
-        toolStatus.value = ''
-      },
+  await streamChat(history, {
+    signal: abortController.signal,
+    onDelta: (delta) => {
+      placeholder.content += delta
+      scrollToBottom()
     },
-  )
+    // ⑤ 工具调用进度：start 显示"正在查询…"，done 清掉状态行
+    onTool: (evt) => {
+      toolStatus.value = evt.status === 'start'
+        ? (TOOL_LABELS[evt.name] || '正在查询实时数据…')
+        : ''
+    },
+    // ④ 预约草稿：弹确认框（用户确认才真正提交，写库不经过模型）
+    onConfirmBooking: (payload) => handleConfirmBooking(payload),
+    onDone: () => {
+      placeholder.streaming = false
+      streaming.value = false
+      toolStatus.value = ''
+    },
+    onError: (message) => {
+      // 已有部分内容时把错误提示追加成一行（保留半截回答）；否则整条就是提示
+      placeholder.content = placeholder.content
+        ? `${placeholder.content}\n\n⚠ ${message}`
+        : `⚠ ${message}`
+      placeholder.streaming = false
+      placeholder.error = true
+      streaming.value = false
+      toolStatus.value = ''
+    },
+  })
+}
+
+/** ④ 确认框：模型起草的预约在这里人工确认——写库只发生在点"确认"之后。
+ *  结果无论成功/失败/取消都以"（系统：…）"消息回传给模型收尾。 */
+function handleConfirmBooking(payload) {
+  const desc = []
+  desc.push(`实验室：${payload.lab_name || payload.lab_id}`)
+  if (payload.equipment_name) desc.push(`设备：${payload.equipment_name}`)
+  desc.push(`日期：${payload.book_date}`)
+  desc.push(`时段：${payload.start_time} - ${payload.end_time}`)
+  if (payload.remark) desc.push(`备注：${payload.remark}`)
+
+  const message = h('div', { style: 'line-height: 1.8' }, [
+    h('div', 'AI 已为你起草以下预约，确认后才会真正提交：'),
+    h('div', { style: 'margin-top: 8px; color: #606266' }, desc.map((d) => h('div', d))),
+    payload.precheck?.available
+      ? h('div', { style: 'margin-top: 8px; color: #67c23a' }, '预检：当前可预约 ✓')
+      : null,
+  ])
+  ElMessageBox.confirm(message, '确认预约', {
+    confirmButtonText: '确认提交',
+    cancelButtonText: '再想想',
+    type: 'info',
+  })
+    .then(async () => {
+      const body = {
+        lab_id: payload.lab_id,
+        equipment_id: payload.equipment_id ?? null,
+        book_date: payload.book_date,
+        start_time: payload.start_time,
+        end_time: payload.end_time,
+        remark: payload.remark || null,
+      }
+      try {
+        const res = await createBooking(body)
+        await followUp(`（系统：用户已在确认框点击确认，预约创建成功，ID ${res?.data?.id ?? '未知'}）`)
+      } catch (e) {
+        // request.js 拦截器已弹过具体失败原因，这里只把原因回传给模型收尾
+        const msg = e?.response?.data?.message || '提交失败'
+        await followUp(`（系统：用户已在确认框点击确认，但预约提交失败：${msg}）`)
+      }
+    })
+    .catch(() => {
+      // 点"取消"或关闭弹窗：什么都不提交，把结果告诉模型让它换方案
+      followUp('（系统：用户在确认框点击了取消，未提交任何预约）')
+    })
+}
+
+/** 确认框结果回传：结果作为系统记录追加进对话，再发一次对话让模型收尾。
+ *  后端保持无状态——确认框停多久都不占服务端连接，结果以新消息回来。 */
+async function followUp(note) {
+  if (streaming.value) return
+  messages.value.push({ role: 'assistant', content: note, systemNote: true })
+  const history = messages.value
+    .filter((m) => !m.streaming && !m.error && m.content)
+    .slice(-SEND_HISTORY)
+    .map(({ role, content }) => ({ role, content }))
+  scrollToBottom()
+  await runStream(history)
 }
 
 /** 停止生成：abort 掉本次请求；半截回答保留，一个字都没收到就删掉占位 */
@@ -352,5 +424,14 @@ function clearHistory() {
   font-size: 12px;
   color: #909399;
   padding: 0 4px 8px;
+}
+
+/* ④ 系统记录（确认框操作结果）：整行居中灰色小字，明显区别于对话气泡 */
+.sys-note {
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: #909399;
+  padding: 2px 0;
 }
 </style>

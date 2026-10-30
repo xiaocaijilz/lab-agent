@@ -1,0 +1,178 @@
+{
+  "testset": "D:\\BaiduNetdiskDownload\\lab--agent\\backend\\scripts\\eval_data\\tool_routing_testset.json",
+  "runs": 1,
+  "matrix": {
+    "availability": {
+      "availability": 5,
+      "equipment": 0,
+      "lab": 0,
+      "rag_only": 0
+    },
+    "equipment": {
+      "availability": 0,
+      "equipment": 2,
+      "lab": 0,
+      "rag_only": 0
+    },
+    "lab": {
+      "availability": 0,
+      "equipment": 0,
+      "lab": 1,
+      "rag_only": 0
+    },
+    "rag_only": {
+      "availability": 0,
+      "equipment": 0,
+      "lab": 0,
+      "rag_only": 6
+    }
+  },
+  "accuracy": 1.0,
+  "per_class": {
+    "availability": 1.0,
+    "equipment": 1.0,
+    "lab": 1.0,
+    "rag_only": 1.0
+  },
+  "rows": [
+    {
+      "id": "rt_avail_lab",
+      "run": 0,
+      "predicted": "availability",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "consistent": true,
+      "answer": "**查询结果：可以预约。**\n\n- 实验室：计算机组成原理实验室（实验楼A 201）\n- 时段：2026-11-03 09:00–10:00（在开放时间 08:00–21:00 内）\n- 实时查询结果：可预约\n\n提醒：实际能否预约成功，以你提交预约时系统的提示为准。需要我帮你生成预约草稿吗？"
+    },
+    {
+      "id": "rt_avail_equip",
+      "run": 0,
+      "predicted": "availability",
+      "tools": [
+        "list_labs",
+        "list_equipment",
+        "check_availability"
+      ],
+      "consistent": true,
+      "answer": "需要我帮你提交预约草稿的话告诉我一声即可。"
+    },
+    {
+      "id": "rt_avail_full",
+      "run": 0,
+      "predicted": "availability",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "consistent": false,
+      "answer": "查询结果：2026-11-03 10:00-11:00 计算机组成原理实验室整间已被预约，该时段不可预约。\n\n如果你需要，我可以帮你查这个实验室当天的其他时段是否有空。"
+    },
+    {
+      "id": "rt_avail_other",
+      "run": 0,
+      "predicted": "availability",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "consistent": true,
+      "answer": "可以预约。计算机网络实验室（实验楼A 205）在 2026-11-03 14:00–15:00 整间预约目前查到的状态是「该时段可预约」，并且这个时段在该实验室的开放时间（08:00–21:30）内。\n\n实际能否预约成功，以您提交预约时系统的提示为准。需要我帮您生成这个时段的预约草稿吗？"
+    },
+    {
+      "id": "rt_avail_user",
+      "run": 0,
+      "predicted": "availability",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "consistent": true,
+      "answer": "不需要的话可以直接在预约页面提交。"
+    },
+    {
+      "id": "rt_equip_list",
+      "run": 0,
+      "predicted": "equipment",
+      "tools": [
+        "list_labs",
+        "list_equipment"
+      ],
+      "consistent": null,
+      "answer": "人工智能实验室（实验楼B 402，开放时间 08:00–22:00）现有以下设备：\n\n| 设备 | 规格型号 | 数量 | 状态 |\n|---|---|---|---|\n| 深度学习服务器 | 浪潮 NF5280M5（2×Xeon 6248R/8×RTX 3090） | 4 台 | 正常 |\n| 高性能图形工作站 | 戴尔 Precision T5820（Xeon W-2245/64GB/RTX A4000） | 20 台 | 正常 |\n\n使用注意：深度学习服务器的训练任务需提前预约时段，禁止运行挖矿程序；图形工作站请勿安装与教学无关的软件。\n\n需要查询某天某时段能否预约的话，告诉我具体日期和时间段即可。"
+    },
+    {
+      "id": "rt_equip_find",
+      "run": 0,
+      "predicted": "equipment",
+      "tools": [
+        "list_equipment"
+      ],
+      "consistent": null,
+      "answer": "有，系统里确实有深度学习服务器：\n\n- 名称：深度学习服务器\n- 规格：浪潮 NF5280M5（2×Xeon 6248R/8×RTX 3090）\n- 数量：4 台\n- 所属实验室：人工智能实验室（实验楼B 402，开放时间 08:00–22:00）\n- 状态：正常\n\n使用提示：训练任务需提前预约使用时段，禁止运行挖矿程序。\n\n如果你想知道某个具体日期、某个时段能否预约，告诉我日期和时间段，我可以帮你查询。"
+    },
+    {
+      "id": "rt_lab_list",
+      "run": 0,
+      "predicted": "lab",
+      "tools": [
+        "list_labs"
+      ],
+      "consistent": null,
+      "answer": "以上 10 个实验室都可以选择。你如果想查询某个具体时段的占用情况，或者想预约，请告诉我实验室名称、日期和具体时段。"
+    },
+    {
+      "id": "rt_rag_flow",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "还有一点需要注意：新预约提交后状态一律为待审核，管理员审核通过后才能使用；待审核的预约如果时段结束仍未审核，会自动标记为已过期。\n\n如需预约，可以告诉我你想约的实验室或设备，以及日期和时段，我可以帮你生成预约草稿。"
+    },
+    {
+      "id": "rt_rag_cancel",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "可以取消，但需注意：\n\n- **可以取消**：状态为“待审核”或“已通过”的预约，且必须是**本人**的预约；\n- **不能取消**：已取消、已拒绝、已过期的预约。\n\n在预约记录中找到对应预约即可操作取消。"
+    },
+    {
+      "id": "rt_rag_hours",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "请问还有什么可以帮您的吗？比如想查询某个日期时段是否能预约，告诉我日期和时间段即可。"
+    },
+    {
+      "id": "rt_rag_safety",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "需要我帮你查询人工智能实验室某个日期时段的预约情况吗？请告诉我具体日期和时间段。"
+    },
+    {
+      "id": "rt_rag_equip_note",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "数字示波器的使用注意事项如上：\n\n- 使用前先校准探头；\n- 测量高压信号需注意安全。\n\n如还需了解该设备的预约情况或其他信息，可以告诉我。"
+    },
+    {
+      "id": "rt_rag_negative",
+      "run": 0,
+      "predicted": "rag_only",
+      "tools": [],
+      "consistent": null,
+      "answer": "食堂开放时间我这边查不到，也不在实验室预约系统的服务范围内，建议查看学校后勤公告或咨询食堂管理处。\n\n如果是想了解实验室的开放时间或预约情况，随时告诉我。"
+    }
+  ],
+  "gate": {
+    "min_accuracy": 0.8,
+    "passed": true
+  }
+}

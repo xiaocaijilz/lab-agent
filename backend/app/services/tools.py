@@ -13,7 +13,7 @@ import logging
 
 import httpx
 
-from app.config import JAVA_BASE_URL
+from app.config import BOOKING_DRAFT_ENABLED, JAVA_BASE_URL
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,47 @@ TOOL_DEFS = [
         },
     },
 ]
+
+# ④ 预约草稿工具：内嵌预检 + 起草，只返回结构化参数、绝不写库。
+# 写库必须由用户在前端确认框点"确认"后由前端调 Java POST /api/booking
+# 完成（human-in-the-loop：模型起草、人签章）。
+DRAFT_BOOKING_DEF = {
+    "type": "function",
+    "function": {
+        "name": "draft_booking",
+        "description": (
+            "当用户明确表达预约意图（“帮我约/想预约/提交预约”）且实验室、"
+            "日期、时段信息齐全时调用：生成预约草稿并自动预检实时可约性。"
+            "本工具只生成草稿、绝不真正提交；真正提交必须由用户在弹窗确认"
+            "后完成。用户没给的日期/时段/设备等信息禁止编造，先追问。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "lab_id": {
+                    "type": "integer",
+                    "description": "实验室 ID（用户说实验室名称时，先用 list_labs 解析成 ID）",
+                },
+                "equipment_id": {
+                    "type": "integer",
+                    "description": "设备 ID，可选；不填表示预约整间实验室（说设备名称时先用 list_equipment 解析成 ID）",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "预约日期，格式 YYYY-MM-DD；今天/明天/后天必须换算成具体日期，不要传中文日期",
+                },
+                "start_time": {"type": "string", "description": "开始时间，24 小时制 HH:mm；上午/下午/几点必须换算成具体时刻"},
+                "end_time": {"type": "string", "description": "结束时间，24 小时制 HH:mm"},
+                "remark": {"type": "string", "description": "备注，可选；只有用户明确提到时才填写"},
+            },
+            "required": ["lab_id", "date", "start_time", "end_time"],
+        },
+    },
+}
+
+# ④ 开关：关闭时 draft 不进注册表，模型不可见 → 行为与 ⑤ 完全一致
+if BOOKING_DRAFT_ENABLED:
+    TOOL_DEFS.append(DRAFT_BOOKING_DEF)
 
 
 async def _get_json(
@@ -206,5 +247,54 @@ async def execute_tool(
             return json.dumps(trimmed, ensure_ascii=False)
         except (ValueError, TypeError, KeyError, AttributeError):
             return json.dumps({"error": "设备列表解析失败"}, ensure_ascii=False)
+
+    if name == "draft_booking":
+        # ④ 预约草稿：内嵌预检（check_availability 同款查询）——一次调用完成
+        # "预检+起草"，比"先 check_availability 再 draft"少一个漏检的失败
+        # 模式。预检通过 → draft_ok + 结构化 payload（字段名对齐 Java 的
+        # POST /api/booking 请求体）；预检不通过 → draft_ok=false + 预检
+        # 原因（中文），由模型转述、不出确认事件。任何情况都不写库。
+        missing = [k for k in ("lab_id", "date", "start_time", "end_time") if k not in arguments]
+        if missing:
+            return json.dumps({"error": f"缺少参数：{', '.join(missing)}"}, ensure_ascii=False)
+        params = {
+            "lab_id": arguments["lab_id"],
+            "date": arguments["date"],
+            "start_time": arguments["start_time"],
+            "end_time": arguments["end_time"],
+        }
+        if arguments.get("equipment_id") is not None:
+            params["equipment_id"] = arguments["equipment_id"]
+        raw = await _get_json(client, "/api/booking/availability", auth_header, params)
+        try:
+            precheck = json.loads(raw)
+        except ValueError:
+            precheck = {}
+        if not isinstance(precheck, dict) or "available" not in precheck:
+            return json.dumps({"error": "预检失败，暂时无法起草预约，请稍后再试"}, ensure_ascii=False)
+        # payload 字段名 = Java POST /api/booking 请求体字段名，前端确认框
+        # 原样转发即可提交；展示字段（名称/预检）一并带上，确认框直接显示
+        payload = {
+            "lab_id": arguments["lab_id"],
+            "book_date": arguments["date"],
+            "start_time": arguments["start_time"],
+            "end_time": arguments["end_time"],
+        }
+        if arguments.get("equipment_id") is not None:
+            payload["equipment_id"] = arguments["equipment_id"]
+        if arguments.get("remark"):
+            payload["remark"] = arguments["remark"]
+        if not precheck.get("available"):
+            return json.dumps({"draft_ok": False, "precheck": precheck}, ensure_ascii=False)
+        payload["lab_name"] = precheck.get("lab_name")
+        if precheck.get("equipment_name"):
+            payload["equipment_name"] = precheck["equipment_name"]
+        payload["precheck"] = {
+            "available": True,
+            "reason": precheck.get("reason"),
+            "open_time": precheck.get("open_time"),
+            "close_time": precheck.get("close_time"),
+        }
+        return json.dumps({"draft_ok": True, "payload": payload}, ensure_ascii=False)
 
     return json.dumps({"error": f"未知工具：{name}"}, ensure_ascii=False)
