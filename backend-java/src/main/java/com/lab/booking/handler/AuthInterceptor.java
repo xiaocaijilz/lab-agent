@@ -18,7 +18,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 /**
  * 认证拦截器，1:1 对齐 app/dependencies/auth.py 的 get_current_user + require_admin：
  *   抠 Authorization: Bearer <token> → 验签解析 → 黑名单检查 → 按 sub 查库还原用户
- *   （每个请求新鲜查库，role 以库为准）→ @RequireAdmin 检查 → 放进 UserContext（含 IP）。
+ *   （每个请求新鲜查库，role/status 以库为准）→ 状态检查（禁用账号旧 token 立即
+ *   失效，不用等自然过期）→ @RequireAdmin 检查 → 放进 UserContext（含 IP）。
  * 401 三种文案 / 403 文案逐字对齐 Python；BusinessException 由 DispatcherServlet 交给
  * GlobalExceptionHandler 渲染成 envelope（Spring 6 对拦截器异常同样走异常解析链）。
  * UserContext.set 必须在所有 401/403 抛出点之后：preHandle 抛异常时 afterCompletion
@@ -72,6 +73,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (user == null) {
             // token 还有效但用户已被删除
             throw new BusinessException(401, "用户不存在");
+        }
+
+        // 状态检查：管理员禁用账号后，旧 token 立即失效（文案和登录接口一致）。
+        // 每个请求新鲜查库，禁用即时生效，不用等 token 自然过期
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            throw new BusinessException(403, "账号已被禁用，请联系管理员");
         }
 
         if (hasRequireAdmin(handlerMethod) && !"admin".equals(user.getRole())) {
