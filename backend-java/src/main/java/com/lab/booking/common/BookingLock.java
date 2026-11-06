@@ -32,7 +32,8 @@ import java.util.UUID;
  * 1 个 INSERT，毫秒级），正常路径 finally 里用 Lua 比对 token 释放，进程崩溃
  * 时靠 TTL 自动释放，不会永久卡死。抢锁超时（排队太长）按"系统繁忙"拒绝。
  * Redis 不可用（VM 没开/网络断）时按 fail-open 降级：打 WARN 后退回无锁检查，
- * 预约功能不中断（超卖风险回到改造前水平）。
+ * 预约功能不中断（超卖风险回到改造前水平）。配合 RedisBreaker：连续失败熔断
+ * 打开后直接跳过 Redis（不再每次白付 2s 命令超时），冷却期满半开探测恢复。
  */
 @Component
 public class BookingLock {
@@ -51,11 +52,14 @@ public class BookingLock {
             Long.class);
 
     private final StringRedisTemplate redis;
+    private final RedisBreaker breaker;
     private final boolean failOpen;
 
     public BookingLock(StringRedisTemplate redis,
+                       RedisBreaker breaker,
                        @Value("${app.booking.redis-lock.fail-open:true}") boolean failOpen) {
         this.redis = redis;
+        this.breaker = breaker;
         this.failOpen = failOpen;
     }
 
@@ -77,14 +81,22 @@ public class BookingLock {
     /** SET key token NX PX ttl，轮询到成功或超时；Redis 异常按 fail-open 处理 */
     private String acquire(String key) {
         String token = UUID.randomUUID().toString();
+        // 熔断打开：直接按"抢到锁"返回（无锁检查），不做任何 Redis 调用，
+        // 请求不白付 2s 命令超时；冷却期满后半开探测自动恢复
+        if (!breaker.allow()) {
+            log.warn("Redis 熔断中，预约锁降级为无锁检查（存在超卖风险）：{}", key);
+            return token;
+        }
         long deadline = System.currentTimeMillis() + ACQUIRE_TIMEOUT_MS;
         while (true) {
             try {
                 Boolean ok = redis.opsForValue().setIfAbsent(key, token, LOCK_TTL);
+                breaker.recordSuccess();
                 if (Boolean.TRUE.equals(ok)) {
                     return token;
                 }
             } catch (Exception e) {
+                breaker.recordFailure();
                 if (!failOpen) {
                     throw new BusinessException(503, "预约服务繁忙，请稍后重试");
                 }
@@ -105,9 +117,16 @@ public class BookingLock {
 
     /** Lua 比对 token 释放；失败无需处理（10s TTL 到期自动释放） */
     private void release(String key, String token) {
+        // 熔断打开：跳过释放（锁带 10s TTL 自动回收）——释放是尽力而为，
+        // 不值得在熔断期间每次白付 2s 命令超时
+        if (breaker.isOpen()) {
+            return;
+        }
         try {
             redis.execute(RELEASE_SCRIPT, Collections.singletonList(key), token);
+            breaker.recordSuccess();
         } catch (Exception e) {
+            breaker.recordFailure();
             log.warn("释放预约锁失败（等 TTL 自动过期）：{} - {}", key, e.getMessage());
         }
     }

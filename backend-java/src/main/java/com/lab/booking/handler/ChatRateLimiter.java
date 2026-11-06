@@ -1,6 +1,7 @@
 package com.lab.booking.handler;
 
 import com.lab.booking.common.BusinessException;
+import com.lab.booking.common.RedisBreaker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,17 +67,19 @@ public class ChatRateLimiter {
             List.class);
 
     private final StringRedisTemplate redis;
+    private final RedisBreaker breaker;
     private final boolean enabled;
     private final int perMinute;
     private final int perDay;
     private final boolean adminExempt;
 
-    public ChatRateLimiter(StringRedisTemplate redis,
+    public ChatRateLimiter(StringRedisTemplate redis, RedisBreaker breaker,
                            @Value("${app.ai.rate-limit.enabled}") boolean enabled,
                            @Value("${app.ai.rate-limit.per-minute}") int perMinute,
                            @Value("${app.ai.rate-limit.per-day}") int perDay,
                            @Value("${app.ai.rate-limit.admin-exempt}") boolean adminExempt) {
         this.redis = redis;
+        this.breaker = breaker;
         this.enabled = enabled;
         this.perMinute = perMinute;
         this.perDay = perDay;
@@ -92,6 +95,12 @@ public class ChatRateLimiter {
         if (!enabled || (admin && adminExempt)) {
             return;
         }
+        // 熔断打开：直接放行且不计数（与 fail-open 同一语义——限流是配额保护，
+        // Redis 故障不能把 AI 问答搞挂；熔断期间配额保护暂失，冷却期满后恢复计数）
+        if (!breaker.allow()) {
+            log.warn("Redis 熔断中，限流放行且不计数（fail-open）");
+            return;
+        }
         ZonedDateTime now = ZonedDateTime.now(ZONE);
         String minKey = "chat:rl:" + userId + ":m:" + MINUTE_KEY_FMT.format(now);
         String dayKey = "chat:rl:" + userId + ":d:" + DAY_KEY_FMT.format(now);
@@ -101,7 +110,9 @@ public class ChatRateLimiter {
             res = redis.execute(CHECK_INCR_SCRIPT, List.of(minKey, dayKey),
                     String.valueOf(MINUTE_TTL.toSeconds()), String.valueOf(DAY_TTL.toSeconds()),
                     String.valueOf(perMinute), String.valueOf(perDay));
+            breaker.recordSuccess();
         } catch (Exception e) {
+            breaker.recordFailure();
             // fail-open：限流是配额保护，Redis 故障不能把 AI 问答搞挂
             log.warn("限流 Redis 不可用，本次放行（fail-open）：{}", e.getMessage());
             return;

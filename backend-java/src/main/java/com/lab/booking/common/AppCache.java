@@ -31,6 +31,8 @@ import java.util.function.Supplier;
  *
  * 降级：Redis 不可用（VM 没开/网络断）时全部 fail-open——读不到就当未命中、写不进
  * 就跳过，业务永远直连数据库照常返回。缓存是提速手段，绝不成为可用性瓶颈。
+ * 配合 RedisBreaker：连续失败熔断打开后连 Redis 都不碰，直接回源（不再每次
+ * 白付 2s 命令超时）；熔断期间跳过删缓存，恢复后 TTL 到期前可能短暂读到旧数据。
  * 序列化用 Spring 注入的 ObjectMapper（全局 SNAKE_CASE 策略），缓存的字节格式与
  * 线上 JSON 一致。
  */
@@ -60,12 +62,14 @@ public class AppCache {
     private static final Object ABSENT = new Object();
 
     private final StringRedisTemplate redis;
+    private final RedisBreaker breaker;
     private final ObjectMapper objectMapper;
     private final Duration emptyTtl;
 
-    public AppCache(StringRedisTemplate redis, ObjectMapper objectMapper,
+    public AppCache(StringRedisTemplate redis, RedisBreaker breaker, ObjectMapper objectMapper,
                     @Value("${app.cache.empty-ttl-seconds:60}") long emptyTtlSeconds) {
         this.redis = redis;
+        this.breaker = breaker;
         this.objectMapper = objectMapper;
         this.emptyTtl = Duration.ofSeconds(emptyTtlSeconds);
     }
@@ -88,15 +92,29 @@ public class AppCache {
 
     /** 删除一组缓存 key（写操作后调用）。删失败只 WARN——TTL 到期前可能短暂读到旧数据 */
     public void invalidate(String... keys) {
+        // 熔断打开：跳过删除（不做任何 Redis 调用，请求不白付 2s 命令超时）。
+        // 熔断恢复后 TTL 到期前可能短暂读到旧数据，与"删失败"同一代价、可接受
+        if (!breaker.allow()) {
+            log.warn("Redis 熔断中，跳过缓存删除 {}（恢复后 TTL 到期前可能读到旧数据）",
+                    Arrays.toString(keys));
+            return;
+        }
         try {
             redis.delete(Arrays.asList(keys));
+            breaker.recordSuccess();
         } catch (Exception e) {
+            breaker.recordFailure();
             log.warn("删除缓存 {} 失败（TTL 到期前可能短暂读到旧数据）：{}",
                     Arrays.toString(keys), e.getMessage());
         }
     }
 
     private Object getOrLoadJava(String key, Duration ttl, Supplier<Object> loader, JavaType type) {
+        // 0. 熔断打开：跳过全部 Redis 调用直接回源（fail-open 语义不变，
+        //    只是不再白付 2s 命令超时），冷却期满半开探测自动恢复
+        if (!breaker.allow()) {
+            return loader.get();
+        }
         // 1. 先读缓存：命中（含空值标记）直接返回；Redis 不可用时 read 返回 null 走回源
         Object hit = readAs(key, type);
         if (hit != ABSENT) {
@@ -137,13 +155,19 @@ public class AppCache {
     /** 读 + 反序列化。返回 ABSENT 表示"未命中"，返回 null 表示"查无此数据"（空值标记） */
     @SuppressWarnings("unchecked")
     private <T> T readAs(String key, JavaType type) {
+        // 熔断在本次请求途中打开：剩余操作立即跳过（当未命中），不白付 2s 超时
+        if (breaker.isOpen()) {
+            return (T) ABSENT;
+        }
         String raw;
         try {
             raw = redis.opsForValue().get(key);
         } catch (Exception e) {
+            breaker.recordFailure();
             log.warn("读缓存 {} 失败（fail-open，回源查库）：{}", key, e.getMessage());
             return (T) ABSENT;
         }
+        breaker.recordSuccess();
         if (raw == null) {
             return (T) ABSENT;
         }
@@ -162,13 +186,20 @@ public class AppCache {
 
     /** 回源结果写缓存：null 写短 TTL 空值标记（穿透防护），非 null 写 JSON + 抖动 TTL（雪崩防护） */
     private void write(String key, Object value, Duration ttl) {
+        // 熔断在本次请求途中打开：跳过回填（fail-open 语义不变，本次仍正常返回）
+        if (breaker.isOpen()) {
+            return;
+        }
         try {
             if (value == null) {
                 redis.opsForValue().set(key, NULL_MARKER, emptyTtl);
+                breaker.recordSuccess();
                 return;
             }
             redis.opsForValue().set(key, objectMapper.writeValueAsString(value), jittered(ttl));
+            breaker.recordSuccess();
         } catch (Exception e) {
+            breaker.recordFailure();
             log.warn("写缓存 {} 失败（fail-open，本次仍正常返回）：{}", key, e.getMessage());
         }
     }
@@ -180,33 +211,52 @@ public class AppCache {
     }
 
     private boolean tryLock(String key) {
+        // 熔断在本次请求途中打开：当抢到锁，直接回源（与 catch 分支同一 fail-open 语义）
+        if (breaker.isOpen()) {
+            return true;
+        }
         try {
-            return Boolean.TRUE.equals(redis.opsForValue()
+            boolean got = Boolean.TRUE.equals(redis.opsForValue()
                     .setIfAbsent(key + ":lock", LOCK_VALUE, REBUILD_LOCK_TTL));
+            breaker.recordSuccess();
+            return got;
         } catch (Exception e) {
+            breaker.recordFailure();
             return true;  // Redis 不可用：当抢到锁，直接回源（fail-open）
         }
     }
 
     /** Lua 比对 token 释放；失败无需处理（5s TTL 自动过期） */
     private void releaseLock(String key) {
+        // 熔断打开：跳过释放（锁带 5s TTL 自动过期）——不值得白付 2s 命令超时
+        if (breaker.isOpen()) {
+            return;
+        }
         try {
             redis.execute(UNLOCK_SCRIPT, Collections.singletonList(key + ":lock"), LOCK_VALUE);
+            breaker.recordSuccess();
         } catch (Exception e) {
+            breaker.recordFailure();
             // 忽略：锁带 TTL，最坏等 5s 自动释放
         }
     }
 
     /** 轮询等赢家把缓存写出来（最长 REBUILD_WAIT_MS）；读不到返回 null */
     private String waitForRaw(String key) {
+        // 熔断打开：不等了，直接回源兜底
+        if (breaker.isOpen()) {
+            return null;
+        }
         long deadline = System.currentTimeMillis() + REBUILD_WAIT_MS;
         while (System.currentTimeMillis() < deadline) {
             try {
                 String v = redis.opsForValue().get(key);
+                breaker.recordSuccess();
                 if (v != null) {
                     return v;
                 }
             } catch (Exception e) {
+                breaker.recordFailure();
                 return null;  // Redis 抖动：不等了，回源兜底
             }
             try {
