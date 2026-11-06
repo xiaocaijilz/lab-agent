@@ -10,6 +10,8 @@ import com.lab.booking.entity.User;
 public final class UserContext {
 
     private static final ThreadLocal<User> HOLDER = new ThreadLocal<>();
+    /** 请求来源 IP（全栈补强 ③ 审计日志用），与 HOLDER 同生命周期 */
+    private static final ThreadLocal<String> IP = new ThreadLocal<>();
 
     private UserContext() {
     }
@@ -22,8 +24,17 @@ public final class UserContext {
         return HOLDER.get();
     }
 
+    public static void setIp(String ip) {
+        IP.set(ip);
+    }
+
+    public static String getIp() {
+        return IP.get();
+    }
+
     /** 必须清理：Tomcat 线程池复用线程，不清会把上一个请求的用户串到下一个请求 */
     public static void clear() {
         HOLDER.remove();
+        IP.remove();
     }
 }

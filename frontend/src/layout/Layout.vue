@@ -90,6 +90,12 @@
               <el-icon><UserFilled /></el-icon>
               <span>用户管理</span>
             </el-menu-item>
+            <!-- 操作日志（全栈补强 ③）：管理员查看敏感操作留痕，只读页。
+                 和用户管理同一套三层防护：菜单隐藏 + 路由守卫 + 后端 require_admin -->
+            <el-menu-item v-if="userInfo?.role === 'admin'" index="/manager/auditlog">
+              <el-icon><Document /></el-icon>
+              <span>操作日志</span>
+            </el-menu-item>
           </el-menu>
         </el-aside>
         <el-main>
@@ -101,10 +107,11 @@
 </template>
 
 <script setup>
-import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound } from '@element-plus/icons-vue'
+import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useUser } from '@/utils/user'
+import { logout } from '@/api/auth'
 
 const router = useRouter()
 
@@ -114,7 +121,7 @@ const router = useRouter()
 const { userInfo, clearLoginData } = useUser()
 
 // 下拉菜单里点了某一项时触发，command 就是被点那一项上写的 command 值
-const handleCommand = (command) => {
+const handleCommand = async (command) => {
   // 个人信息：跳到资料页（它挂在需要登录的 /manager 下面，
   // 路由守卫会自动放行已登录用户）
   if (command === 'profile') {
@@ -137,16 +144,23 @@ const handleCommand = (command) => {
     background: 'rgba(255, 255, 255, 0.7)'
   })
 
-  // 2. 用定时器模拟"请求后端退接口"的耗时；以后接真接口时换成发请求，在请求成功回调里做下面两件事
-  setTimeout(() => {
+  // 2. 调后端退出接口：服务端把该 token 的 jti 写进 Redis 黑名单（TTL=剩余
+  //    有效期），之后旧 token 再访问任何接口都会被 401 挡下（服务端主动吊销）
+  try {
+    await logout()
+    ElMessage.success('已退出登录')
+  } catch (e) {
+    // 接口失败（后端/Redis 挂了）也不挡用户退出：照常清本地登录态。
+    // 代价只是这条 token 服务端仍有效到自然过期——和改造前行为一致
+    console.warn('退出接口调用失败，仍清理本地登录态：', e)
+  } finally {
     loading.close() // 关掉遮罩
     // 清空登录态：路由守卫有"已登录访问登录页会弹回后台"的规则，
     // 不清 token 的话下面跳 /login 会被守卫弹回后台，退出登录等于没退。
     // clearLoginData 同时清 localStorage 和内存状态（见 utils/user.js）
     clearLoginData()
-    ElMessage.success('已退出登录')
     router.push('/login') // 回到登录页
-  }, 1000)
+  }
 }
 </script>
 

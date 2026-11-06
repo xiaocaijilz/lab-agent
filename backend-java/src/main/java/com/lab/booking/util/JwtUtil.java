@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * JWT 工具，1:1 对齐 Python 的 app/utils/jwt.py（HS256、同一把 SECRET_KEY、
@@ -28,11 +29,16 @@ public class JwtUtil {
         this.expireMinutes = expireMinutes;
     }
 
-    /** 签发 token（登录成功时用）。sub 必须是字符串 id（PyJWT 侧 int(payload["sub"]) 可回读）。 */
+    /**
+     * 签发 token（登录成功时用）。sub 必须是字符串 id（PyJWT 侧 int(payload["sub"]) 可回读）。
+     * 附带随机 jti：退出登录时把它写进 Redis 黑名单，实现"即时吊销"（见 TokenBlacklist）。
+     * Python 侧 PyJWT 验证时忽略多余 claim，不影响 8001 转发互认。
+     */
     public String createToken(Long userId, String role) {
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("role", role)
+                .id(UUID.randomUUID().toString())
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + expireMinutes * 60_000))
                 // 必须显式 HS256：不写的话 jjwt 会按密钥长度自动选 HS512（64 字节密钥），

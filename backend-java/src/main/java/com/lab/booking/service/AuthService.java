@@ -3,6 +3,7 @@ package com.lab.booking.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lab.booking.common.BusinessException;
 import com.lab.booking.common.Result;
+import com.lab.booking.common.TokenBlacklist;
 import com.lab.booking.dto.request.LoginRequest;
 import com.lab.booking.dto.request.RegisterRequest;
 import com.lab.booking.dto.response.LoginOut;
@@ -11,6 +12,7 @@ import com.lab.booking.entity.User;
 import com.lab.booking.mapper.UserMapper;
 import com.lab.booking.util.JwtUtil;
 import com.lab.booking.util.PasswordUtil;
+import io.jsonwebtoken.Claims;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,11 +24,14 @@ public class AuthService {
     private final UserMapper userMapper;
     private final PasswordUtil passwordUtil;
     private final JwtUtil jwtUtil;
+    private final TokenBlacklist tokenBlacklist;
 
-    public AuthService(UserMapper userMapper, PasswordUtil passwordUtil, JwtUtil jwtUtil) {
+    public AuthService(UserMapper userMapper, PasswordUtil passwordUtil, JwtUtil jwtUtil,
+                       TokenBlacklist tokenBlacklist) {
         this.userMapper = userMapper;
         this.passwordUtil = passwordUtil;
         this.jwtUtil = jwtUtil;
+        this.tokenBlacklist = tokenBlacklist;
     }
 
     public Result<LoginOut> login(LoginRequest data) {
@@ -82,6 +87,20 @@ public class AuthService {
 
         // 3. 返回安全版用户信息（注册不发 token：前端注册成功后自己再调登录接口）
         return Result.success(toOut(user));
+    }
+
+    /**
+     * 退出登录：把当前 token 的 jti 写进 Redis 黑名单，TTL = 剩余有效期，
+     * 之后旧 token 再访问任何接口都会被拦截器 401 挡下（服务端主动吊销）。
+     * 黑名单写入失败也返回成功（fail-open，见 TokenBlacklist）——退出动作
+     * 本身绝不能因为 Redis 挂了而失败。
+     */
+    public Result<Void> logout(String authorization) {
+        // Authorization 头一定在（拦截器已验过），这里只抠 token 里的 jti 和剩余有效期
+        Claims claims = jwtUtil.parse(authorization.substring(7));
+        long ttlMillis = claims.getExpiration().getTime() - System.currentTimeMillis();
+        tokenBlacklist.add(claims.getId(), ttlMillis);
+        return Result.success();
     }
 
     static UserOut toOut(User user) {

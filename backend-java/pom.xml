@@ -32,6 +32,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-validation</artifactId>
     </dependency>
+    <!-- ③ 操作审计日志 @Around 切面（自带 aspectjweaver，Java 21 兼容） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-aop</artifactId>
+    </dependency>
     <!-- 只借 WebClient + Reactor Netty 做 /api/chat 的 SSE 流式代理；
          应用本身仍是 servlet（starter-web 在类路径上，web 类型为 servlet） -->
     <dependency>

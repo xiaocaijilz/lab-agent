@@ -24,3 +24,11 @@ export function login(data) {
 export function register(data) {
   return request.post('/api/auth/register', data)
 }
+
+/**
+ * 退出登录：POST /api/auth/logout。服务端把该 token 的 jti 写进 Redis 黑名单
+ * （TTL=剩余有效期），旧 token 即刻失效。调用方（Layout）在成功回调里清本地登录态。
+ */
+export function logout() {
+  return request.post('/api/auth/logout')
+}

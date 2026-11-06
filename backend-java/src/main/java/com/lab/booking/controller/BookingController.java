@@ -1,5 +1,6 @@
 package com.lab.booking.controller;
 
+import com.lab.booking.audit.AuditOperation;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.BookingCreateRequest;
 import com.lab.booking.dto.response.AvailabilityOut;
@@ -86,6 +87,7 @@ public class BookingController {
 
     /** 审核通过：待审核（1）→ 已通过（2） */
     @RequireAdmin
+    @AuditOperation(module = "预约审核", action = "通过")
     @PostMapping("/{booking_id}/approve")
     public Result<Void> approveBooking(@PathVariable("booking_id") Long bookingId) {
         return bookingService.approveBooking(bookingId);
@@ -93,6 +95,7 @@ public class BookingController {
 
     /** 审核拒绝：待审核（1）→ 已拒绝（3） */
     @RequireAdmin
+    @AuditOperation(module = "预约审核", action = "拒绝")
     @PostMapping("/{booking_id}/reject")
     public Result<Void> rejectBooking(@PathVariable("booking_id") Long bookingId) {
         return bookingService.rejectBooking(bookingId);

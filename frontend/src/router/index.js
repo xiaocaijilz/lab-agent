@@ -90,6 +90,14 @@ const router = createRouter({
           meta: { requiresAdmin: true },
           component: () => import('@/views/user.vue')
         },
+        {
+          path: '/manager/auditlog',
+          name: 'AuditLog',
+          // 操作日志是管理员专属（全栈补强 ③）：菜单对学生隐藏，
+          // 这里再拦一道直接输 URL 的；后端 /api/audit-log/list 也 require_admin 兜底
+          meta: { requiresAdmin: true },
+          component: () => import('@/views/auditlog.vue')
+        },
         // AI 助手：登录即可访问（学生和管理员都能用，不加 requiresAdmin），
         // 左侧菜单对所有角色可见；后端 /api/chat 挂 get_current_user 兜底
         {

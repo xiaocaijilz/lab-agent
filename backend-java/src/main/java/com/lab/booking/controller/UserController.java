@@ -1,5 +1,6 @@
 package com.lab.booking.controller;
 
+import com.lab.booking.audit.AuditOperation;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.UserAdminUpdateRequest;
 import com.lab.booking.dto.request.UserCreateRequest;
@@ -70,6 +71,7 @@ public class UserController {
 
     /** 管理员新增用户（默认头像） */
     @RequireAdmin
+    @AuditOperation(module = "用户管理", action = "新增")
     @PostMapping("")
     public Result<UserOut> createUser(@Valid @RequestBody UserCreateRequest data) {
         return userService.createUser(data);
@@ -77,6 +79,7 @@ public class UserController {
 
     /** 管理员编辑用户：资料 / 角色 / 状态 / 重置密码（不收旧密码） */
     @RequireAdmin
+    @AuditOperation(module = "用户管理", action = "编辑")
     @PutMapping("/{user_id}")
     public Result<UserOut> adminUpdateUser(@PathVariable("user_id") Long userId,
                                            @Valid @RequestBody UserAdminUpdateRequest data) {
@@ -85,6 +88,7 @@ public class UserController {
 
     /** 管理员删除用户（禁止删自己，有预约记录的不让删） */
     @RequireAdmin
+    @AuditOperation(module = "用户管理", action = "删除")
     @DeleteMapping("/{user_id}")
     public Result<Void> deleteUser(@PathVariable("user_id") Long userId) {
         return userService.deleteUser(userId);

@@ -9,6 +9,7 @@ import com.lab.booking.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -35,5 +36,15 @@ public class AuthController {
     @PostMapping("/register")
     public Result<UserOut> register(@Valid @RequestBody RegisterRequest data) {
         return authService.register(data);
+    }
+
+    /**
+     * 退出登录：把该 token 的 jti 写进 Redis 黑名单（TTL=剩余有效期），
+     * 旧 token 即刻失效。在拦截器范围内（需要登录态），拦截器已验证 token，
+     * 这里原样把 Authorization 头转给 service 抠 jti。
+     */
+    @PostMapping("/logout")
+    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        return authService.logout(authorization);
     }
 }

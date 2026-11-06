@@ -1,5 +1,6 @@
 package com.lab.booking.controller;
 
+import com.lab.booking.audit.AuditOperation;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.LabCreateRequest;
 import com.lab.booking.dto.request.LabUpdateRequest;
@@ -73,6 +74,7 @@ public class LabController {
 
     /** 管理员新增实验室：新建一律开放（1） */
     @RequireAdmin
+    @AuditOperation(module = "实验室管理", action = "新增")
     @PostMapping("")
     public Result<LabOut> createLab(@Valid @RequestBody LabCreateRequest data) {
         return labService.createLab(data);
@@ -80,6 +82,7 @@ public class LabController {
 
     /** 管理员编辑实验室：传哪个字段改哪个（description/img 空串=清空） */
     @RequireAdmin
+    @AuditOperation(module = "实验室管理", action = "编辑")
     @PutMapping("/{lab_id}")
     public Result<LabOut> updateLab(@PathVariable("lab_id") Long labId,
                                     @Valid @RequestBody LabUpdateRequest data) {
@@ -88,6 +91,7 @@ public class LabController {
 
     /** 管理员删除实验室（还有设备挂靠 / 有预约记录的不让删） */
     @RequireAdmin
+    @AuditOperation(module = "实验室管理", action = "删除")
     @DeleteMapping("/{lab_id}")
     public Result<Void> deleteLab(@PathVariable("lab_id") Long labId) {
         return labService.deleteLab(labId);

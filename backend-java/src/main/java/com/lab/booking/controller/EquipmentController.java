@@ -1,5 +1,6 @@
 package com.lab.booking.controller;
 
+import com.lab.booking.audit.AuditOperation;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.EquipmentCreateRequest;
 import com.lab.booking.dto.request.EquipmentUpdateRequest;
@@ -49,6 +50,7 @@ public class EquipmentController {
 
     /** 管理员新增设备：新建一律正常（1） */
     @RequireAdmin
+    @AuditOperation(module = "设备管理", action = "新增")
     @PostMapping("")
     public Result<EquipmentOut> createEquipment(@Valid @RequestBody EquipmentCreateRequest data) {
         return equipmentService.createEquipment(data);
@@ -56,6 +58,7 @@ public class EquipmentController {
 
     /** 管理员编辑设备：传哪个字段改哪个（description/img 空串=清空；lab_id 可改） */
     @RequireAdmin
+    @AuditOperation(module = "设备管理", action = "编辑")
     @PutMapping("/{equip_id}")
     public Result<EquipmentOut> updateEquipment(@PathVariable("equip_id") Long equipId,
                                                 @Valid @RequestBody EquipmentUpdateRequest data) {
@@ -64,6 +67,7 @@ public class EquipmentController {
 
     /** 管理员删除设备（有预约记录的不让删） */
     @RequireAdmin
+    @AuditOperation(module = "设备管理", action = "删除")
     @DeleteMapping("/{equip_id}")
     public Result<Void> deleteEquipment(@PathVariable("equip_id") Long equipId) {
         return equipmentService.deleteEquipment(equipId);
