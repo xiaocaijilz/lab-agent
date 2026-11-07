@@ -19,6 +19,8 @@ import com.lab.booking.entity.User;
 import com.lab.booking.mapper.BookingMapper;
 import com.lab.booking.mapper.EquipmentMapper;
 import com.lab.booking.mapper.LabMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -45,6 +47,7 @@ import java.time.format.DateTimeFormatter;
 @Service
 public class BookingService {
 
+    private static final Logger log = LoggerFactory.getLogger(BookingService.class);
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
 
     private final BookingMapper bookingMapper;
@@ -63,6 +66,19 @@ public class BookingService {
     /** 惰性过期：待审核且时段已结束 → 4。批量 UPDATE，不刷 update_time（对齐 Python） */
     private void expireStale() {
         bookingMapper.expireStale(LocalDate.now(), LocalTime.now().format(HH_MM));
+    }
+
+    /**
+     * ⑬ 定时过期清理（BookingExpireTask 每 10 分钟调用）：与惰性 expireStale 同一
+     * 条 UPDATE，只是主动跑、并且把清理数量记进日志——没有访问时数据也在库层面
+     * 保持正确，任何直读库的报表（⑮ 看板）拿到的都是干净数。返回本次标记数。
+     */
+    public int expireStaleSweep() {
+        int n = bookingMapper.expireStale(LocalDate.now(), LocalTime.now().format(HH_MM));
+        if (n > 0) {
+            log.info("定时过期清理: {} 单待审核预约已过时段 → 已过期", n);
+        }
+        return n;
     }
 
     public Result<BookingOut> createBooking(BookingCreateRequest data, User user) {

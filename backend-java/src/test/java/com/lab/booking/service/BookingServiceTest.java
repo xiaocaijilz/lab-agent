@@ -121,9 +121,10 @@ class BookingServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(labMapper.selectById(1L)).thenReturn(LAB);
-        // 两条桩不是每个用例都会用到（设备桩只在设备预约用例触发；锁桩在
-        // 校验失败提前抛异常的用例里根本进不到临界区）——lenient 声明"可选桩"
+        // 三条桩不是每个用例都会用到（实验室桩在 ⑬ 清理用例不触发；设备桩只在
+        // 设备预约用例触发；锁桩在校验失败提前抛异常的用例里根本进不到临界区）
+        // ——lenient 声明"可选桩"
+        lenient().when(labMapper.selectById(1L)).thenReturn(LAB);
         lenient().when(equipmentMapper.selectById(5L)).thenReturn(EQUIP);
         // 锁不是被测对象：直接执行临界区，聚焦"锁内逻辑"
         lenient().doAnswer(inv -> {
@@ -265,5 +266,14 @@ class BookingServiceTest {
                 "结束时间必须晚于开始时间");
         // never = 校验顺序证据：非法时段在进入锁/冲突矩阵之前就被拦下
         verify(bookingMapper, never()).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("⑬ 定时过期清理：转发给 mapper 并返回标记数量")
+    void expireStaleSweepDelegatesAndReturnsCount() {
+        // 与惰性 expireStale 同一条 UPDATE，只是主动跑并记日志——桩 mapper 返回 3
+        when(bookingMapper.expireStale(any(LocalDate.class), anyString())).thenReturn(3);
+        assertThat(service.expireStaleSweep()).isEqualTo(3);
+        verify(bookingMapper).expireStale(any(LocalDate.class), anyString());
     }
 }

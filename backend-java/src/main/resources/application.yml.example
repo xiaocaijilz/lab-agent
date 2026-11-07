@@ -53,6 +53,7 @@ app:
       # true=Redis 不可用时降级为无锁检查（预约不中断，超卖风险回到改造前水平）；
       # false=Redis 不可用时直接拒绝预约（保数据不保可用性）
       fail-open: true
+    expire-sweep-ms: 600000   # ⑬ 过期预约定时清理间隔（BookingExpireTask，默认 10 分钟）
   ai:
     base-url: http://127.0.0.1:8001
     rate-limit:
