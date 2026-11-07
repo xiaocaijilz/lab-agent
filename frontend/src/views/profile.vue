@@ -83,7 +83,7 @@ import { UserFilled } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { uploadFile } from '@/api/file'
 import { getUserInfo, updateUserInfo } from '@/api/user'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 // updateUser：保存成功（或换完头像）后把最新用户信息同步回"当前用户状态"
 // （响应式 + localStorage 一起更新，见 utils/user.js），

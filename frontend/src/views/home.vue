@@ -8,7 +8,7 @@
 </template>
 
 <script setup>
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 // 解构出响应式的 userInfo：
 // 界面绑定它之后，userInfo 一变（比如重新登录、改了名字），这里自动跟着刷新

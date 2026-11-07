@@ -73,7 +73,7 @@
 import { reactive, ref } from 'vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { changePassword } from '@/api/user'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 // updateUser：改密成功后顺手把最新用户信息同步回"当前用户状态"
 // （改密接口响应也是 UserOut，和资料接口同款，见 utils/user.js）

@@ -231,7 +231,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Delete, Edit, Plus, RefreshLeft, Search, UserFilled } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import { createUser, deleteUser, getUserList, updateUserById } from '@/api/user'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 // 当前登录用户（utils/user.js 的全局响应式状态）：
 // 操作列里"删除自己那行"的按钮靠它置灰——但后端 DELETE 接口还有同款校验兜底，

@@ -4,7 +4,7 @@
  * 别和 utils/auth.js 里的同名函数 getUserInfo 搞混，两者职责完全不同：
  *   utils/auth.js 的 getUserInfo  → 读 localStorage 里的用户信息缓存（本地、同步）
  *   本文件的        getUserInfo  → 调后端 GET /api/user/me 拉最新资料（网络请求）
- * 所以 utils/user.js 引入本文件时起了别名 fetchUserInfo 加以区分。
+ * 所以 stores/user.js 引入本文件时起了别名 fetchUserInfo 加以区分。
  *
  * 分层约定：页面 → api（接口封装）→ request（axios）。
  */

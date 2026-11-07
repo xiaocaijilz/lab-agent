@@ -14,7 +14,7 @@
         </el-icon>
         <div style="font-size: 24px; font-weight: bold">智能实验预约系统</div>
         <!-- 右侧：当前登录用户（鼠标悬停出下拉菜单）
-             头像和姓名绑定 userInfo（响应式，见 utils/user.js）：
+             头像和姓名绑定 userInfo（响应式，见 stores/user.js）：
              资料页保存后这里会自动跟着变，不用手动刷新 -->
         <el-dropdown style="margin-left: auto" @command="handleCommand">
           <!-- outline: none —— el-dropdown 渲染时（内部 ElTooltip）会给这个 div 加
@@ -110,7 +110,7 @@
 import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 import { logout } from '@/api/auth'
 
 const router = useRouter()

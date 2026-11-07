@@ -62,7 +62,7 @@ import { useRouter } from 'vue-router'
 import { User, Lock } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { login } from '@/api/auth'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 const router = useRouter()
 

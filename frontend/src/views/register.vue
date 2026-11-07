@@ -78,7 +78,7 @@ import { useRouter } from 'vue-router'
 import { User, Postcard, Lock, Key } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage } from 'element-plus'
 import { login, register } from '@/api/auth'
-import { useUser } from '@/utils/user'
+import { useUser } from '@/stores/user'
 
 const router = useRouter()
 
