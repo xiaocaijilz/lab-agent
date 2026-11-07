@@ -102,6 +102,17 @@ QUERY_REWRITE_ENABLED = os.getenv("QUERY_REWRITE_ENABLED", "1") == "1"
 # 超过后强制让模型基于已有信息直接回答
 MAX_TOOL_ROUNDS = int(os.getenv("MAX_TOOL_ROUNDS", "3"))
 
+# ========== ⑦ 工具循环健壮性配置 ==========
+# 一轮工具调用里只读工具的最大并发数（asyncio.Semaphore 上限）。多工具并发
+# 查询比串行少 N-1 个网络往返；4 是"校园体量下够快、又不至于打爆 Java 端
+# HikariCP 连接池"的折中。draft_booking 永远串行执行，不受此限制。
+TOOL_PARALLEL_LIMIT = int(os.getenv("TOOL_PARALLEL_LIMIT", "4"))
+
+# 工具循环的总 wall-clock 预算（秒）：MAX_TOOL_ROUNDS 只数轮数，一轮卡满
+# 60s 读超时 ×3 轮 + 每轮工具 10s ×N，最坏能拖 4 分半——预算一到强制收口，
+# 复用"轮次耗尽"那套逻辑让模型基于已有信息直接回答
+TOOL_BUDGET_SECONDS = float(os.getenv("TOOL_BUDGET_SECONDS", "90"))
+
 # ========== ④ AI 预约草稿（human-in-the-loop）配置 ==========
 # 开启后模型可调用 draft_booking 起草预约（内嵌预检、只起草不写库）；
 # 真正写库必须由用户在前端确认框点"确认"后，由前端调 Java 接口完成。

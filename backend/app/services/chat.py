@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import date
 
 import httpx
@@ -31,7 +32,9 @@ from app.config import (
     QUERY_REWRITE_ENABLED,
     RAG_ENABLED,
     RAG_TOP_K,
+    TOOL_BUDGET_SECONDS,
     TOOL_ENABLED,
+    TOOL_PARALLEL_LIMIT,
 )
 from app.knowledge import retrieve
 from app.schemas import ChatMessage
@@ -210,11 +213,12 @@ def _sse(data: dict) -> str:
     return f"data: {json.dumps(data)}\n\n"
 
 
-async def _stream_llm(client: httpx.AsyncClient, payload: dict):
+async def _stream_llm(client: httpx.AsyncClient, payload: dict, timeout: httpx.Timeout | None = None):
     """调 DeepSeek 流式接口，逐块产出 delta/done/error SSE 帧
 
     （原 stream_chat 的流式段原样抽出：⑤ 起纯 RAG 路径与工具循环的
     最终回答共用同一套流式转发 + 错误处理逻辑）
+    timeout：覆盖本次请求的超时（⑦ 总预算收口时传剩余预算，默认用 client 的）
     """
     try:
         # 为什么用 httpx.AsyncClient + stream 而不是 requests/sync httpx？
@@ -226,6 +230,7 @@ async def _stream_llm(client: httpx.AsyncClient, payload: dict):
             f"{LLM_BASE_URL}/chat/completions",
             json=payload,
             headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+            timeout=timeout,
         ) as resp:
             if resp.status_code != 200:
                 # 401/403 = key 不对，429 = 限流……总之上游拒绝了。
@@ -280,12 +285,30 @@ async def _run_tool_loop(
     增量照旧以 delta 事件推给前端，流式体验不变。
     任何一轮失败向上抛异常，由 stream_chat 捕获后降级为普通 RAG 对话——
     工具绝不拖垮聊天。
+
+    ⑦ 增强：一轮内的只读工具（check_availability / list_labs / list_equipment）
+    并发执行（Semaphore 限流）；总 wall-clock 预算（TOOL_BUDGET_SECONDS）耗尽时
+    走与"轮次耗尽"相同的强制收口。
     """
     conv = [{"role": "system", "content": _build_tool_prompt(context)}] + [
         m.model_dump() for m in messages
     ]
+    # ⑦ 总预算：从进入工具循环起算（不含前面的 RAG 检索/查询改写，那部分有界：
+    # 改写一次调用最长 10s + 检索毫秒级，最坏 ~15s）
+    deadline = time.monotonic() + TOOL_BUDGET_SECONDS
+    sem = asyncio.Semaphore(TOOL_PARALLEL_LIMIT)
 
+    hit_budget = False
     for _ in range(MAX_TOOL_ROUNDS):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            hit_budget = True
+            break
+        # 每轮读超时收进剩余预算里：单轮最多 60s（LLM_TIMEOUT），预算快耗尽
+        # 时按剩余量收缩——超时会抛 TimeoutException，由 stream_chat 降级
+        round_timeout = httpx.Timeout(
+            connect=10.0, read=min(remaining, LLM_TIMEOUT), write=30.0, pool=10.0
+        )
         resp = await client.post(
             f"{LLM_BASE_URL}/chat/completions",
             json={
@@ -295,6 +318,7 @@ async def _run_tool_loop(
                 "tool_choice": "auto",
             },
             headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+            timeout=round_timeout,
         )
         if resp.status_code != 200:
             body = (await resp.aread()).decode("utf-8", "ignore")
@@ -314,38 +338,71 @@ async def _run_tool_loop(
                 yield evt
             return
 
-        # 模型要工具：先回执 assistant(tool_calls)，再逐条执行。
-        # DeepSeek 要求 role:"tool" 消息必须紧跟带 tool_calls 的 assistant 消息，
-        # 且 tool_call_id 一一对应，否则 400
+        # 模型要工具：先回执 assistant(tool_calls)。DeepSeek 要求 role:"tool"
+        # 消息必须紧跟带 tool_calls 的 assistant 消息，且 tool_call_id 一一对应，
+        # 否则 400——所以无论并行还是串行，结果都按原始 tool_calls 顺序回填。
         conv.append({"role": "assistant", "content": msg.get("content"), "tool_calls": tool_calls})
-        for tc in tool_calls:
-            name = tc["function"]["name"]
-            arguments = parse_tool_arguments(tc)
-            # ④ args 进 SSE 事件：预约流程评测靠它断言"模型到底传了什么参数"
-            yield _sse({"type": "tool", "name": name, "status": "start", "args": arguments})
-            result = await execute_tool(name, arguments, auth_header, client)
-            yield _sse({"type": "tool", "name": name, "status": "done"})
-            conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
-            # ④ 草稿预检通过 → 推确认事件并结束本轮，等前端把用户在确认框
-            # 里的操作结果作为新消息发回来（无状态恢复，见计划文档 ④）
-            if name == "draft_booking":
-                try:
-                    draft = json.loads(result)
-                except (ValueError, TypeError):
-                    draft = {}
-                if draft.get("draft_ok") and draft.get("payload"):
-                    yield _sse({"type": "delta", "content": DRAFT_CONFIRM_TEXT})
-                    yield _sse({"type": "confirm_booking", "payload": draft["payload"]})
-                    yield _sse({"type": "done"})
-                    return
+        if any(tc["function"]["name"] == "draft_booking" for tc in tool_calls):
+            # draft_booking 保持串行：语义上是终轮（预检通过即推确认事件收口），
+            # 且预约流程评测依赖"预检→确认事件→收口"的确定性顺序
+            for tc in tool_calls:
+                name = tc["function"]["name"]
+                arguments = parse_tool_arguments(tc)
+                # ④ args 进 SSE 事件：预约流程评测靠它断言"模型到底传了什么参数"
+                yield _sse({"type": "tool", "name": name, "status": "start", "args": arguments})
+                result = await execute_tool(name, arguments, auth_header, client)
+                yield _sse({"type": "tool", "name": name, "status": "done"})
+                conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+                # ④ 草稿预检通过 → 推确认事件并结束本轮，等前端把用户在确认框
+                # 里的操作结果作为新消息发回来（无状态恢复，见计划文档 ④）
+                if name == "draft_booking":
+                    try:
+                        draft = json.loads(result)
+                    except (ValueError, TypeError):
+                        draft = {}
+                    if draft.get("draft_ok") and draft.get("payload"):
+                        yield _sse({"type": "delta", "content": DRAFT_CONFIRM_TEXT})
+                        yield _sse({"type": "confirm_booking", "payload": draft["payload"]})
+                        yield _sse({"type": "done"})
+                        return
+        else:
+            # ⑦ 并行：start 事件按原始顺序先全部发出去（前端进度标签只显示
+            # 最新一条，并行期间保持"最后一个工具名"的展示），随后并发执行
+            parsed = [(tc, parse_tool_arguments(tc)) for tc in tool_calls]
+            for tc, args in parsed:
+                yield _sse({"type": "tool", "name": tc["function"]["name"],
+                            "status": "start", "args": args})
 
-    # 轮次耗尽：加一句系统指令强制收口，让模型基于已有信息直接回答
-    conv.append({"role": "user", "content": "（系统提示：工具调用次数已达上限，请基于已有信息直接回答）"})
+            async def _run_one(tc: dict, args: dict) -> tuple[dict, str]:
+                async with sem:
+                    result = await execute_tool(
+                        tc["function"]["name"], args, auth_header, client
+                    )
+                    return tc, result
+
+            results = await asyncio.gather(*(_run_one(tc, a) for tc, a in parsed))
+            for tc, result in results:
+                yield _sse({"type": "tool", "name": tc["function"]["name"], "status": "done"})
+                conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+
+    # 收口：轮次耗尽或总预算耗尽，加一句系统指令强制让模型基于已有信息直接回答
+    if hit_budget:
+        logger.warning("工具循环超出总预算 %.0fs，强制收口", TOOL_BUDGET_SECONDS)
+        conv.append({"role": "user", "content": "（系统提示：查询耗时已达上限，请基于已有信息直接回答）"})
+    else:
+        conv.append({"role": "user", "content": "（系统提示：工具调用次数已达上限，请基于已有信息直接回答）"})
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        # 预算彻底耗尽：连收口回答的时间都没有，直接结束并如实告知
+        yield _sse({"type": "error", "message": "查询耗时过长，请简化问题后重试"})
+        return
     async for evt in _stream_llm(client, {
         "model": LLM_MODEL,
         "stream": True,
         "messages": conv,
-    }):
+    }, timeout=httpx.Timeout(
+        connect=10.0, read=min(remaining, LLM_TIMEOUT), write=30.0, pool=10.0
+    )):
         yield evt
 
 
@@ -368,6 +425,18 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         {"type": "done"}                      正常结束
         {"type": "error", "message": "..."}   中途失败（前端保留已收到的内容）
     """
+    try:
+        async for evt in _stream_chat_impl(messages, auth_header):
+            yield evt
+    except asyncio.CancelledError:
+        # ⑦ 客户端断开（关页面/断网）：FastAPI 会取消生成器任务。记日志后
+        # 必须原样 re-raise——吞掉 CancelledError 会让任务继续跑，是 asyncio 反模式
+        logger.info("客户端断开连接，会话中止（已取消）")
+        raise
+
+
+async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None):
+    """stream_chat 的实现体：RAG 检索 → 工具循环 / 纯 RAG 流式回答（事件协议见 stream_chat）"""
     # RAG 检索：只取最后一条用户消息（当前问题）当查询——历史对话不进检索，
     # 避免之前聊过的话题把召回带偏；⑥ 多轮指代（"它/那"）会先改写再检索。
     # 嵌入是 CPU 密集操作，放 to_thread 里跑不阻塞事件循环；检索失败/没命中
