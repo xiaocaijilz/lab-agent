@@ -43,6 +43,40 @@ from app.services.tools import TOOL_DEFS, execute_tool, parse_tool_arguments
 
 logger = logging.getLogger(__name__)
 
+
+class UsageAcc:
+    """⑨ 会话级 token 账本：一次对话的所有 LLM 调用往里累加，会话结束
+    （或客户端断开中止）时打一行汇总日志。
+
+    行格式固定为空格分隔的 key=value（"usage 调用 用途=… prompt=… …"），
+    scripts/usage_stats.py 按此解析汇总日/月成本——格式是脚本的协议，
+    改之前先看那边。用途标注用于按用途拆分（查询改写 / 工具轮N / 最终流式）。
+    """
+
+    def __init__(self) -> None:
+        self.prompt = 0
+        self.completion = 0
+        self.calls = 0
+        self.tool_rounds = 0
+        self.rag_hits = 0
+
+    def add(self, usage: dict | None, purpose: str) -> None:
+        """把一次 LLM 响应的 usage 记入账本并打一行明细日志"""
+        self.calls += 1
+        if not usage:
+            # 上游没返回 usage（个别兼容场景）：只记调用次数，不打断对话
+            logger.info("usage 调用 用途=%s prompt=0 completion=0", purpose)
+            return
+        prompt = int(usage.get("prompt_tokens") or 0)
+        completion = int(usage.get("completion_tokens") or 0)
+        self.prompt += prompt
+        self.completion += completion
+        logger.info("usage 调用 用途=%s prompt=%d completion=%d", purpose, prompt, completion)
+
+    def summary(self) -> str:
+        return (f"usage 汇总 prompt={self.prompt} completion={self.completion} "
+                f"calls={self.calls} rounds={self.tool_rounds} hits={self.rag_hits}")
+
 # 降级提示词：RAG 不可用（未开启/初始化失败/检索没命中）时的兜底，
 # 内容同旧版——只介绍预约流程，明确"查不到真实数据，不许编造"。
 # 这是安全网：知识库出任何问题，用户至少能拿到和以前一样的回答。
@@ -149,12 +183,14 @@ def _needs_rewrite(pairs: list[tuple[str, str]], last: str) -> bool:
     return len(pairs) > 1 and bool(last) and bool(REWRITE_RE.search(last))
 
 
-def rewrite_query_sync(pairs: list[tuple[str, str]], last: str) -> str:
+def rewrite_query_sync(pairs: list[tuple[str, str]], last: str,
+                       acc: "UsageAcc | None" = None) -> str:
     """同步查询改写：pairs 为 [(role, content), ...] 按时间序，last 是末条用户消息。
 
     失败、超时、输出为空或超长，一律返回原文——改写是锦上添花，绝不能拖垮
     检索。供 stream_chat 丢线程池调用（不阻塞事件循环），也供评测脚本
     （eval_rag）离线复用，保证评测的改写与线上同一套提示词和判定。
+    acc：⑨ 用量账本（线上传，评测不传保持零开销）。
     """
     history_pairs = pairs[:-1] if pairs and pairs[-1][1] == last else pairs
     history = "\n".join(f"{'用户' if r == 'user' else '助手'}：{c}" for r, c in history_pairs)
@@ -177,7 +213,10 @@ def rewrite_query_sync(pairs: list[tuple[str, str]], last: str) -> str:
         if resp.status_code != 200:
             logger.warning("查询改写返回 %s，用原文", resp.status_code)
             return last
-        rewritten = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        data = resp.json()
+        if acc is not None:
+            acc.add(data.get("usage"), "查询改写")
+        rewritten = (data["choices"][0]["message"].get("content") or "").strip()
         if not rewritten or len(rewritten) > 200:
             return last
         if rewritten != last:
@@ -188,7 +227,8 @@ def rewrite_query_sync(pairs: list[tuple[str, str]], last: str) -> str:
         return last
 
 
-async def _last_user_query(messages: list[ChatMessage]) -> str:
+async def _last_user_query(messages: list[ChatMessage],
+                           acc: "UsageAcc | None" = None) -> str:
     """取最后一条用户消息当检索查询；多轮指代时先改写。
 
     和 retrieve 一样丢线程池：改写要等一次 LLM 往返（最长 10s），
@@ -198,7 +238,7 @@ async def _last_user_query(messages: list[ChatMessage]) -> str:
     pairs = [(m.role, m.content) for m in messages if m.role in ("user", "assistant")]
     if QUERY_REWRITE_ENABLED and _needs_rewrite(pairs, last):
         try:
-            return await asyncio.to_thread(rewrite_query_sync, pairs, last)
+            return await asyncio.to_thread(rewrite_query_sync, pairs, last, acc)
         except Exception:
             logger.exception("查询改写异常，用原文")
     return last
@@ -214,13 +254,20 @@ def _sse(data: dict) -> str:
     return f"data: {json.dumps(data)}\n\n"
 
 
-async def _stream_llm(client: httpx.AsyncClient, payload: dict, timeout: httpx.Timeout | None = None):
+async def _stream_llm(client: httpx.AsyncClient, payload: dict,
+                      acc: "UsageAcc | None" = None,
+                      timeout: httpx.Timeout | None = None):
     """调 DeepSeek 流式接口，逐块产出 delta/done/error SSE 帧
 
     （原 stream_chat 的流式段原样抽出：⑤ 起纯 RAG 路径与工具循环的
     最终回答共用同一套流式转发 + 错误处理逻辑）
     timeout：覆盖本次请求的超时（⑦ 总预算收口时传剩余预算，默认用 client 的）
+    acc：⑨ 用量账本——流式接口默认不回 usage，必须带 stream_options
+        include_usage 才会在 [DONE] 前发一个 choices 为空的 usage 块。
     """
+    if acc is not None:
+        # ⑨：让上游在流末尾回 usage 块（OpenAI 兼容协议，DeepSeek 支持）
+        payload = {**payload, "stream_options": {"include_usage": True}}
     try:
         # 为什么用 httpx.AsyncClient + stream 而不是 requests/sync httpx？
         # 流式回答要"收到一块就转发一块"，同步请求会阻塞整个事件循环；
@@ -254,13 +301,19 @@ async def _stream_llm(client: httpx.AsyncClient, payload: dict, timeout: httpx.T
                     yield _sse({"type": "done"})
                     break
                 try:
+                    chunk = json.loads(raw)
+                    # ⑨ usage 块：include_usage 开启后 [DONE] 前会来一个
+                    # choices 为空的块只带 usage。先记账再取内容——个别上游
+                    # 会把 usage 附在最后一个内容块上，顺序不能反
+                    if acc is not None and chunk.get("usage"):
+                        acc.add(chunk["usage"], "最终流式")
                     # 兼容格式每块是 {"choices":[{"delta":{"content": "..."}}]}
                     # 个别坏行（网络半包等）跳过即可，不让整段流崩掉
-                    chunk = json.loads(raw)["choices"][0]["delta"].get("content")
+                    content = chunk["choices"][0]["delta"].get("content")
                 except Exception:
                     continue
-                if chunk:
-                    yield _sse({"type": "delta", "content": chunk})
+                if content:
+                    yield _sse({"type": "delta", "content": content})
 
             if not saw_done:
                 # 上游没发 [DONE] 连接就断了：已收到的内容照样留给前端，
@@ -278,6 +331,7 @@ async def _run_tool_loop(
     messages: list[ChatMessage],
     context: str | None,
     auth_header: str,
+    acc: "UsageAcc",
 ):
     """⑤ 工具循环：非流式轮次直到模型不再要工具 → 最后一轮流式输出
 
@@ -300,7 +354,7 @@ async def _run_tool_loop(
     sem = asyncio.Semaphore(TOOL_PARALLEL_LIMIT)
 
     hit_budget = False
-    for _ in range(MAX_TOOL_ROUNDS):
+    for round_no in range(MAX_TOOL_ROUNDS):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             hit_budget = True
@@ -326,7 +380,12 @@ async def _run_tool_loop(
             logger.error("DeepSeek 工具轮返回 %s: %s", resp.status_code, body[:500])
             raise RuntimeError(f"DeepSeek 工具轮返回 {resp.status_code}")
 
-        msg = resp.json()["choices"][0]["message"]
+        data = resp.json()
+        acc.tool_rounds += 1
+        # ⑨ 每轮 usage：非流式接口默认就回 usage；轮次计入用途标注，
+        # 配合汇总脚本能直接看出"工具循环放大系数"（每轮重发全部历史）
+        acc.add(data.get("usage"), f"工具轮{round_no + 1}")
+        msg = data["choices"][0]["message"]
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
             # 模型决定直接回答：把这轮的答复并入对话，再流式重放最终答复
@@ -335,7 +394,7 @@ async def _run_tool_loop(
                 "model": LLM_MODEL,
                 "stream": True,
                 "messages": conv,
-            }):
+            }, acc):
                 yield evt
             return
 
@@ -401,7 +460,7 @@ async def _run_tool_loop(
         "model": LLM_MODEL,
         "stream": True,
         "messages": conv,
-    }, timeout=httpx.Timeout(
+    }, acc, timeout=httpx.Timeout(
         connect=10.0, read=min(remaining, LLM_TIMEOUT), write=30.0, pool=10.0
     )):
         yield evt
@@ -429,33 +488,42 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         {"type": "done"}                      正常结束
         {"type": "error", "message": "..."}   中途失败（前端保留已收到的内容）
     """
+    acc = UsageAcc()
     try:
         # ⑧ meta 必须是流的第一帧：meta 之后的任何事件都属于这次对话，
         # 前端拿它给错误提示拼 trace_id（Java 代理只透传字节，无需感知）
         yield _sse({"type": "meta", "trace_id": trace_id_var.get()})
-        async for evt in _stream_chat_impl(messages, auth_header):
+        async for evt in _stream_chat_impl(messages, auth_header, acc):
             yield evt
+        # ⑨ 会话正常结束：一条汇总行收口（带 trace_id + 日期，汇总脚本按此
+        # 算日/月成本；与 ⑧ 联动，grep 一个 trace_id 就是这条对话的成本账）
+        logger.info(acc.summary())
     except asyncio.CancelledError:
         # ⑦ 客户端断开（关页面/断网）：FastAPI 会取消生成器任务。记日志后
-        # 必须原样 re-raise——吞掉 CancelledError 会让任务继续跑，是 asyncio 反模式
-        logger.info("客户端断开连接，会话中止（已取消）")
+        # 必须原样 re-raise——吞掉 CancelledError 会让任务继续跑，是 asyncio 反模式。
+        # 中断会话也打一条部分汇总：断开前烧掉的 token 同样是成本
+        logger.info("客户端断开连接，会话中止（已取消）；部分 %s", acc.summary())
         raise
 
 
-async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None):
+async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None,
+                            acc: UsageAcc):
     """stream_chat 的实现体：RAG 检索 → 工具循环 / 纯 RAG 流式回答（事件协议见 stream_chat）"""
     # RAG 检索：只取最后一条用户消息（当前问题）当查询——历史对话不进检索，
     # 避免之前聊过的话题把召回带偏；⑥ 多轮指代（"它/那"）会先改写再检索。
     # 嵌入是 CPU 密集操作，放 to_thread 里跑不阻塞事件循环；检索失败/没命中
     # 都降级成纯 LLM 模式（fallback 提示词）。
     context = None
-    query = await _last_user_query(messages)
+    query = await _last_user_query(messages, acc)
     if RAG_ENABLED and query:
         try:
             hits = await asyncio.to_thread(retrieve, query[:500], RAG_TOP_K)
         except Exception:
             logger.exception("RAG 检索异常，降级为纯 LLM 模式")
             hits = []
+        # ⑨ 检索命中数进汇总行：回答质量与用量正相关（命中越多上下文越长），
+        # 汇总脚本可以看"平均每次会话检索命中 vs token"的关系
+        acc.rag_hits = len(hits)
         if hits:
             # 单条截 800 字：文档本身很短，上限只是防御性兜底
             context = "\n\n".join(f"【{title}】\n{body[:800]}" for title, body in hits)
@@ -471,7 +539,7 @@ async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None
         # ⑤ 工具模式：开启且有用户 token 时先走工具循环（实时数据）
         if TOOL_ENABLED and auth_header:
             try:
-                async for evt in _run_tool_loop(client, messages, context, auth_header):
+                async for evt in _run_tool_loop(client, messages, context, auth_header, acc):
                     yield evt
                 return
             except Exception:
@@ -487,5 +555,5 @@ async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None
             "messages": [{"role": "system", "content": _build_system_prompt(context)}]
             + [m.model_dump() for m in messages],
         }
-        async for evt in _stream_llm(client, payload):
+        async for evt in _stream_llm(client, payload, acc):
             yield evt

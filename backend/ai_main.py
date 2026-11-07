@@ -41,7 +41,8 @@ root = logging.getLogger()
 root.setLevel(logging.INFO)
 _console = logging.StreamHandler()
 _console.setFormatter(logging.Formatter(
-    "%(levelname)s %(name)s [trace=%(trace_id)s]: %(message)s"))
+    "%(asctime)s %(levelname)s %(name)s [trace=%(trace_id)s]: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"))
 _console.addFilter(TraceIdFilter())
 root.addHandler(_console)
 
