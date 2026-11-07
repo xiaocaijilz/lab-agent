@@ -1,6 +1,6 @@
-"""⑥ 一键评测汇总：顺序跑 检索 → 工具路由 → 生成 → 预约流程，出总报告 + 总退出码
+"""⑥ 一键评测汇总：顺序跑 检索 → 工具路由 → 生成 → 预约流程 → 轨迹，出总报告 + 总退出码
 
-四个评测的退出码约定一致：0 = 通过门槛；1 = 低于门槛；2 = 环境/数据错误。
+五个评测的退出码约定一致：0 = 通过门槛；1 = 低于门槛；2 = 环境/数据错误。
 本脚本按序逐个跑（生成侧要调 DeepSeek，全套约 15~25 分钟）：
   - 环境错误(2)立即中止后续——环境没就绪，继续跑只会空耗 DeepSeek 配额；
   - 门槛不达标(1)记下来继续跑完，最后汇总总退出码（2 > 1 > 0）。
@@ -22,13 +22,14 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent  # scripts/
 BACKEND = BASE.parent
 
-# 顺序即"查得到 → 分得对 → 答得忠 → 办得成"的闭环顺序。
+# 顺序即"查得到 → 分得对 → 答得忠 → 办得成 → 过程对"的闭环顺序。
 # out_name 是相对 backend cwd 的路径（子进程 cwd=BACKEND，脚本原样写该路径）
 STAGES = [
     ("检索 Recall/Precision/MRR", "eval_rag.py", "scripts/eval_data/eval_all_rag.json", "min_recall"),
     ("工具路由分流", "eval_tool_routing.py", "scripts/eval_data/eval_all_routing.json", "min_accuracy"),
     ("生成忠实度/相关性", "eval_generation.py", "scripts/eval_data/eval_all_generation.json", "min_faithful"),
     ("预约流程", "eval_booking_flow.py", "scripts/eval_data/eval_all_booking.json", "min_pass_rate"),
+    ("Agent 轨迹（序列/追问/失败）", "eval_trajectory.py", "scripts/eval_data/eval_all_trajectory.json", "min_accuracy"),
 ]
 
 
@@ -53,7 +54,7 @@ def metric_of(report: dict, key: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="⑥ 一键评测汇总")
-    ap.add_argument("--skip", default="", help="跳过的档（逗号分隔：rag/routing/generation/booking）")
+    ap.add_argument("--skip", default="", help="跳过的档（逗号分隔：rag/routing/generation/booking/trajectory）")
     args = ap.parse_args()
     skip = {s.strip() for s in args.skip.split(",") if s.strip()}
 
@@ -62,7 +63,8 @@ def main() -> int:
     t_start = time.time()
     for name, script, out_name, gate_key in STAGES:
         tag = {"eval_rag.py": "rag", "eval_tool_routing.py": "routing",
-               "eval_generation.py": "generation", "eval_booking_flow.py": "booking"}[script]
+               "eval_generation.py": "generation", "eval_booking_flow.py": "booking",
+               "eval_trajectory.py": "trajectory"}[script]
         if tag in skip:
             print(f"\n[{name}] 已跳过（--skip {tag}）")
             rows.append({"name": name, "script": script, "exit": None, "skipped": True})
