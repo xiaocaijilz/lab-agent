@@ -62,7 +62,13 @@ async def chat(
     #   no-cache            → 防止中间层把"流"缓存成"一次性响应"
     #   X-Accel-Buffering   → 将来套 nginx 时告诉它别缓冲这个接口（本地无效）
     return StreamingResponse(
-        chat_service.stream_chat(data.messages, auth_header=request.headers.get("authorization")),
+        # user_id（⑮）：本接口挂了 get_current_user，user 对象里就有 ID，
+        # 直接传给 stream_chat 落 ai_usage——评测脚本直连 8001 的流量同样
+        # 走这里（验 token 也过），但只有真实登录用户才有 user_id；
+        # Java 代理调用时 token 是用户的，user 同样是真实用户
+        chat_service.stream_chat(data.messages,
+                                 auth_header=request.headers.get("authorization"),
+                                 user_id=user.id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

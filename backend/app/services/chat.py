@@ -22,6 +22,7 @@ import time
 from datetime import date
 
 import httpx
+from sqlalchemy import text
 
 from app.config import (
     LLM_API_KEY,
@@ -37,6 +38,7 @@ from app.config import (
     TOOL_PARALLEL_LIMIT,
 )
 from app.common.trace import trace_id_var
+from app.database import engine
 from app.knowledge import retrieve
 from app.schemas import ChatMessage
 from app.services.tools import TOOL_DEFS, execute_tool, parse_tool_arguments
@@ -469,13 +471,38 @@ async def _run_tool_loop(
         yield evt
 
 
-async def stream_chat(messages: list[ChatMessage], auth_header: str | None = None):
+def _persist_usage(user_id: int | None, acc: UsageAcc, finished: bool) -> None:
+    """⑮ 会话结束写 ai_usage 汇总行（首页看板 AI 面板的数据源）
+
+    与 ⑨ 日志账本互补：日志是明细（usage_stats.py 离线算成本），
+    本表是 DB 聚合（Java /api/stats/ai 在线展示）。正常结束与客户端
+    中断各落一行（中断的 finished=0），评测直连 8001 的流量无登录
+    用户、user_id 写 NULL（面板按 user_id 非空过滤，天然排除评测噪声）。
+    落库失败只告警：面板少一行数据，绝不能影响聊天主流程。
+    """
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(
+                "INSERT INTO ai_usage "
+                "(user_id, prompt_tokens, completion_tokens, tool_rounds, rag_hits, finished) "
+                "VALUES (:u, :p, :c, :r, :h, :f)"),
+                {"u": user_id, "p": acc.prompt, "c": acc.completion,
+                 "r": acc.tool_rounds, "h": acc.rag_hits, "f": 1 if finished else 0})
+            conn.commit()
+    except Exception:
+        logger.warning("ai_usage 落库失败（看板少一行，不影响聊天）", exc_info=True)
+
+
+async def stream_chat(messages: list[ChatMessage], auth_header: str | None = None,
+                      user_id: int | None = None):
     """调 DeepSeek 并逐块产出 SSE 事件（异步生成器，FastAPI 会逐个 yield 推给前端）
 
     messages：前端发来的历史对话（role 只含 user/assistant，最多 20 条）。
     system 提示词在这里拼在最前面，前端无法干预（见 schemas/chat.py 的说明）。
     auth_header：用户 token（"Bearer xxx"），工具模式下调 Java 只读接口用；
     路由强制登录所以一定有值，缺省（理论不会发生）时退化为纯 RAG 模式。
+    user_id：登录用户 ID（⑮ 起由路由从 get_current_user 的 user 里取），
+    会话结束写 ai_usage 用。
 
     产出的事件（与前端 chat.js 约定的协议）：
         {"type": "meta", "trace_id": "..."}   ⑧ 流首帧：本次对话的 trace_id，前端
@@ -492,6 +519,7 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         {"type": "error", "message": "..."}   中途失败（前端保留已收到的内容）
     """
     acc = UsageAcc()
+    finished = True
     try:
         # ⑧ meta 必须是流的第一帧：meta 之后的任何事件都属于这次对话，
         # 前端拿它给错误提示拼 trace_id（Java 代理只透传字节，无需感知）
@@ -505,8 +533,16 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         # ⑦ 客户端断开（关页面/断网）：FastAPI 会取消生成器任务。记日志后
         # 必须原样 re-raise——吞掉 CancelledError 会让任务继续跑，是 asyncio 反模式。
         # 中断会话也打一条部分汇总：断开前烧掉的 token 同样是成本
+        finished = False
         logger.info("客户端断开连接，会话中止（已取消）；部分 %s", acc.summary())
         raise
+    finally:
+        # ⑮ 正常/中断都落一行 ai_usage；to_thread 不阻塞事件循环。
+        # 生成器从未启动（连接即断）时 finally 不执行，自然不落库
+        try:
+            await asyncio.to_thread(_persist_usage, user_id, acc, finished)
+        except Exception:
+            logger.warning("ai_usage 落库调度失败（看板少一行，不影响聊天）", exc_info=True)
 
 
 async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None,
