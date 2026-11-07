@@ -1,0 +1,269 @@
+package com.lab.booking.service;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.lab.booking.common.BookingLock;
+import com.lab.booking.common.BusinessException;
+import com.lab.booking.common.Result;
+import com.lab.booking.dto.request.BookingCreateRequest;
+import com.lab.booking.dto.response.BookingOut;
+import com.lab.booking.entity.Booking;
+import com.lab.booking.entity.Equipment;
+import com.lab.booking.entity.Lab;
+import com.lab.booking.entity.User;
+import com.lab.booking.mapper.BookingMapper;
+import com.lab.booking.mapper.EquipmentMapper;
+import com.lab.booking.mapper.LabMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 冲突矩阵白盒单测（全栈补强 ⑥）：纯 Mockito 打桩，不起 Spring 容器、不连 MySQL/Redis。
+ *
+ * 与黑盒评测（backend/scripts/verify_booking_matrix.py 53 断言，起真实服务连真实库）
+ * 的分工：黑盒证"整体行为对"（含首尾相接等边界在真实 SQL 上的运行语义），本类证
+ * "每条规则写对了"——判定阈值、校验顺序、错误文案。因此所有 selectCount 都用
+ * Answer 按 SQL 片段分发桩值：不依赖调用顺序（校验顺序变了桩不会错位），并且每次
+ * 调用都顺带断言半开区间两个比较方向（start_time &lt; 新结束 AND end_time &gt; 新开始）
+ * 都在 SQL 里——边界语义的白盒证据。
+ *
+ * 锁不在被测范围：withLocks 打桩为直接执行临界区（锁本身的降级/超时行为由
+ * verify_booking_matrix + ③ 压测黑盒覆盖）。
+ */
+@ExtendWith(MockitoExtension.class)
+class BookingServiceTest {
+
+    @Mock
+    private BookingMapper bookingMapper;
+    @Mock
+    private LabMapper labMapper;
+    @Mock
+    private EquipmentMapper equipmentMapper;
+    @Mock
+    private BookingLock bookingLock;
+
+    private BookingService service;
+
+    /** 未来日期：避开"预约日期不能早于今天"；时段固定 09:00-10:00，在开放时间 08:00-22:00 内 */
+    private static final LocalDate DATE = LocalDate.now().plusDays(1);
+    private static final Lab LAB = buildLab();
+    private static final Equipment EQUIP = buildEquip();
+    private static final User USER = buildUser();
+
+    private static Lab buildLab() {
+        Lab lab = new Lab();
+        lab.setId(1L);
+        lab.setName("测试实验室");
+        lab.setLocation("A栋101");
+        lab.setCapacity(30);
+        lab.setOpenTime("08:00");
+        lab.setCloseTime("22:00");
+        lab.setStatus(1);
+        return lab;
+    }
+
+    private static Equipment buildEquip() {
+        Equipment e = new Equipment();
+        e.setId(5L);
+        e.setLabId(1L);
+        e.setName("示波器");
+        e.setQuantity(2);
+        e.setStatus(1);
+        return e;
+    }
+
+    private static User buildUser() {
+        User u = new User();
+        u.setId(7L);
+        u.setName("测试学生");
+        return u;
+    }
+
+    private static BookingCreateRequest labRequest() {
+        return new BookingCreateRequest(1L, null, DATE, "09:00", "10:00", null);
+    }
+
+    private static BookingCreateRequest equipRequest() {
+        return new BookingCreateRequest(1L, 5L, DATE, "09:00", "10:00", null);
+    }
+
+    /**
+     * 无 Spring 容器时 MyBatis-Plus 没有实体 TableInfo 缓存，LambdaQueryWrapper
+     * 解析 Booking::getUserId 这类 lambda 会抛 "can not find lambda cache"。
+     * 手动初始化一次即可（生产环境由 SqlSessionFactory 初始化做同一件事）。
+     */
+    @BeforeAll
+    static void initMybatisPlusTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), Booking.class);
+    }
+
+    @BeforeEach
+    void setUp() {
+        when(labMapper.selectById(1L)).thenReturn(LAB);
+        // 两条桩不是每个用例都会用到（设备桩只在设备预约用例触发；锁桩在
+        // 校验失败提前抛异常的用例里根本进不到临界区）——lenient 声明"可选桩"
+        lenient().when(equipmentMapper.selectById(5L)).thenReturn(EQUIP);
+        // 锁不是被测对象：直接执行临界区，聚焦"锁内逻辑"
+        lenient().doAnswer(inv -> {
+            ((Runnable) inv.getArgument(3)).run();
+            return null;
+        }).when(bookingLock).withLocks(anyLong(), anyLong(), anyString(), any(Runnable.class));
+        service = new BookingService(bookingMapper, labMapper, equipmentMapper, bookingLock);
+    }
+
+    /**
+     * 给四条冲突查询分别打桩。四条 SQL 的区分特征（4 条查询生成的 WHERE 片段）：
+     * 用户重叠=含 user_id；整间互斥=equipment_id IS NULL；实验室设备合计=
+     * equipment_id IS NOT NULL；单台库存=含 equipment_id 且无 NULL 判断。
+     */
+    private void stubConflictCounts(long userOverlap, long wholeLab, long labEquip, long equip) {
+        when(bookingMapper.selectCount(any(Wrapper.class))).thenAnswer(inv -> {
+            String sql = ((Wrapper<?>) inv.getArgument(0)).getSqlSegment();
+            // 半开区间：每条冲突查询都必须同时有这两个方向的比较——首尾相接
+            // 不冲突的运行语义归黑盒（真实 SQL 实测），这里是 SQL 形状的白盒证据
+            assertThat(sql).contains("start_time <", "end_time >");
+            if (sql.contains("equipment_id IS NULL")) {
+                return wholeLab;
+            }
+            if (sql.contains("equipment_id IS NOT NULL")) {
+                return labEquip;
+            }
+            if (sql.contains("user_id")) {
+                return userOverlap;
+            }
+            if (sql.contains("equipment_id")) {
+                return equip;
+            }
+            throw new AssertionError("未识别的冲突查询 SQL：" + sql);
+        });
+    }
+
+    private void assertBusinessError(Runnable action, int code, String messagePart) {
+        assertThatThrownBy(action::run)
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(code);
+                    assertThat(e.getMessage()).contains(messagePart);
+                });
+    }
+
+    @Test
+    @DisplayName("用户级：同一用户同时段重复预约 → 拒绝，且先于实验室冲突判定（只查 1 次）")
+    void userOverlapRejectedFirst() {
+        stubConflictCounts(1, 1, 0, 0); // 用户冲突 + 实验室冲突同时存在
+        assertBusinessError(() -> service.createBooking(labRequest(), USER), 400,
+                "同一时段只能有一条有效预约");
+        // 用户级最先查：报出用户提示后不再查实验室规则——times(1) 就是校验顺序的证据
+        verify(bookingMapper, times(1)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("整间借用：同实验室整间预约重叠 → 拒绝（用户级先通过）")
+    void wholeLabOverlapRejected() {
+        stubConflictCounts(0, 1, 0, 0);
+        assertBusinessError(() -> service.createBooking(labRequest(), USER), 400,
+                "该时段已被预约，请换一个时间段");
+        verify(bookingMapper, times(2)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("整间借用：实验室内有设备预约时不可整间 → 拒绝")
+    void wholeLabBlockedByEquipmentBooking() {
+        stubConflictCounts(0, 0, 1, 0);
+        assertBusinessError(() -> service.createBooking(labRequest(), USER), 400,
+                "该时段实验室内有设备已被预约，无法整间预约");
+        verify(bookingMapper, times(3)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("设备库存：同设备重叠条数达到库存上限（2 台）→ 拒绝")
+    void equipmentStockExhausted() {
+        stubConflictCounts(0, 0, 0, 2); // equCount=2 == quantity=2
+        assertBusinessError(() -> service.createBooking(equipRequest(), USER), 400,
+                "该设备该时段已被约满（库存 2 台）");
+        verify(bookingMapper, times(2)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("聚合容量：库存够但实验室设备预约总数已达容量（30 人）→ 拒绝")
+    void labCapacityExhausted() {
+        stubConflictCounts(0, 0, 30, 1); // equCount=1 < 2 通过库存；labEquCount+1=31 > 30
+        assertBusinessError(() -> service.createBooking(equipRequest(), USER), 400,
+                "该时段实验室可容纳人数已满（容量 30 人）");
+        verify(bookingMapper, times(3)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("双向互斥：实验室已被整间预约时不可约设备 → 拒绝")
+    void equipmentBlockedByWholeLab() {
+        stubConflictCounts(0, 1, 0, 1); // 库存/容量都过，整间互斥拦住
+        assertBusinessError(() -> service.createBooking(equipRequest(), USER), 400,
+                "该时段实验室已被整间预约，无法预约其中的设备");
+        verify(bookingMapper, times(4)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("成功路径：整间借用无冲突 → 插入一条待审核预约（status=1）")
+    void wholeLabBookingSucceeds() {
+        stubConflictCounts(0, 0, 0, 0);
+        Result<BookingOut> result = service.createBooking(labRequest(), USER);
+        assertThat(result.code()).isEqualTo(200);
+        assertThat(result.data()).isNotNull();
+        ArgumentCaptor<Booking> captor = ArgumentCaptor.forClass(Booking.class);
+        verify(bookingMapper).insert(captor.capture());
+        Booking saved = captor.getValue();
+        assertThat(saved.getStatus()).isEqualTo(1);
+        assertThat(saved.getUserId()).isEqualTo(7L);
+        assertThat(saved.getLabId()).isEqualTo(1L);
+        assertThat(saved.getEquipmentId()).isNull();
+        assertThat(saved.getBookDate()).isEqualTo(DATE);
+        assertThat(saved.getStartTime()).isEqualTo("09:00");
+        assertThat(saved.getEndTime()).isEqualTo("10:00");
+        verify(bookingMapper, times(3)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("设备库存边界：重叠数恰为库存减一且容量充足 → 成功")
+    void equipmentStockBoundarySucceeds() {
+        stubConflictCounts(0, 0, 0, 1); // equCount=1 < quantity=2
+        Result<BookingOut> result = service.createBooking(equipRequest(), USER);
+        assertThat(result.code()).isEqualTo(200);
+        ArgumentCaptor<Booking> captor = ArgumentCaptor.forClass(Booking.class);
+        verify(bookingMapper).insert(captor.capture());
+        assertThat(captor.getValue().getEquipmentId()).isEqualTo(5L);
+        assertThat(captor.getValue().getStatus()).isEqualTo(1);
+        verify(bookingMapper, times(4)).selectCount(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("时间校验：结束时间不晚于开始时间 → 拒绝，且冲突矩阵一次都不跑")
+    void invalidTimeRangeRejectedBeforeMatrix() {
+        BookingCreateRequest req = new BookingCreateRequest(1L, null, DATE, "10:00", "09:00", null);
+        assertBusinessError(() -> service.createBooking(req, USER), 400,
+                "结束时间必须晚于开始时间");
+        // never = 校验顺序证据：非法时段在进入锁/冲突矩阵之前就被拦下
+        verify(bookingMapper, never()).selectCount(any(Wrapper.class));
+    }
+}
