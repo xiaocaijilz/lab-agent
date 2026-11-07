@@ -64,3 +64,10 @@ app:
     lab-ttl-seconds: 600     # 实验室缓存 TTL（列表/选项/详情共用；AppCache 再叠 ±20% 随机抖动防雪崩）
     equip-ttl-seconds: 600   # 设备列表缓存 TTL（缓存整张 JOIN 表 + Java 过滤/分页）
     empty-ttl-seconds: 60    # 空值标记 TTL（穿透防护）：查无此数据缓存 60s，新建数据最多 60s 后可见
+
+# ⑧ trace_id：控制台日志带请求 trace（TraceIdFilter 放进 MDC，%X{traceId} 打印），
+# 一次对话穿 Java 代理 → Python AI → Java 工具接口的日志可 grep 同一 id 串链。
+# %X{traceId:-} 的 :- 是"缺失时打印 -"——没有 trace 的日志行（启动等）格式仍合法。
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-}] %-30.30thread %-40.40logger{39} - %msg%n"

@@ -13,6 +13,7 @@ import logging
 
 import httpx
 
+from app.common.trace import trace_id_var
 from app.config import BOOKING_DRAFT_ENABLED, JAVA_BASE_URL
 
 logger = logging.getLogger(__name__)
@@ -140,7 +141,10 @@ async def _get_json(
     envelope code != 200 / HTTP 非 2xx / 网络异常 → {"error": message}，
     不抛异常——工具挂了要让模型"如实告知查不到"，而不是把整个聊天搞 500。
     """
-    headers = {"Authorization": auth_header}
+    # ⑧ trace_id：把对话 trace 带进 Java 工具接口（链路第五层）——Java 侧
+    # TraceIdFilter 收进 MDC，工具查询的日志与这次对话可 grep 关联。
+    # ContextVar 在工具执行的任务上下文里取值，与对话同 trace。
+    headers = {"Authorization": auth_header, "X-Trace-Id": trace_id_var.get()}
     try:
         resp = await client.get(
             f"{JAVA_BASE_URL}{path}", headers=headers, params=params, timeout=TOOL_TIMEOUT

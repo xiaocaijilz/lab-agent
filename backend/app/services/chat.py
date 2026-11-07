@@ -36,6 +36,7 @@ from app.config import (
     TOOL_ENABLED,
     TOOL_PARALLEL_LIMIT,
 )
+from app.common.trace import trace_id_var
 from app.knowledge import retrieve
 from app.schemas import ChatMessage
 from app.services.tools import TOOL_DEFS, execute_tool, parse_tool_arguments
@@ -415,6 +416,9 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
     路由强制登录所以一定有值，缺省（理论不会发生）时退化为纯 RAG 模式。
 
     产出的事件（与前端 chat.js 约定的协议）：
+        {"type": "meta", "trace_id": "..."}   ⑧ 流首帧：本次对话的 trace_id，前端
+                                              错误提示会带上"本次对话 ID：xxx"，
+                                              用户截图即可复现整条链
         {"type": "delta", "content": "..."}   一段回答增量
         {"type": "tool", "name": "...",       ⑤ 工具调用进度（start 开始 / done 结束；
          "status": "start"|"done",             ④ 起 start 事件带 args 参数，供预约评测断言）
@@ -426,6 +430,9 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         {"type": "error", "message": "..."}   中途失败（前端保留已收到的内容）
     """
     try:
+        # ⑧ meta 必须是流的第一帧：meta 之后的任何事件都属于这次对话，
+        # 前端拿它给错误提示拼 trace_id（Java 代理只透传字节，无需感知）
+        yield _sse({"type": "meta", "trace_id": trace_id_var.get()})
         async for evt in _stream_chat_impl(messages, auth_header):
             yield evt
     except asyncio.CancelledError:

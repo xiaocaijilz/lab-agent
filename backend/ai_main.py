@@ -24,14 +24,26 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.chat import router as chat_router
 from app.common.exceptions import register_exception_handlers
+from app.common.trace import TraceIdFilter
 from app.config import RAG_ENABLED
 from app.knowledge import sync_loop
 
 # uvicorn 默认只配置它自己的日志器，第三方模块（app.*）的 INFO 日志会被吞掉，
 # 只能靠 logging 的 lastResort 兜底显示 WARNING 以上。RAG 的进度日志
 # （模型下载/索引构建）都是 INFO，不配这一行用户在控制台什么也看不到。
-# basicConfig 只加一个根日志器，uvicorn 自己的日志格式不受影响。
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+# 这里不用 basicConfig（它把 handler 藏起来），显式建根 handler——
+# ⑧ trace_id：格式串里加 [trace=%(trace_id)s]，TraceIdFilter 挂在 handler 上。
+# 关键坑：logging 的 record 向上传播时只过"起始 logger"的 filter，
+# 祖先 logger 的 filter 不生效——挂在 root logger 上对子 logger
+# （httpx/sqlalchemy/chromadb）的日志完全无效，格式化直接 KeyError。
+# handler 的 filter 对每一条经它输出的 record 都生效，才是正确挂点。
+root = logging.getLogger()
+root.setLevel(logging.INFO)
+_console = logging.StreamHandler()
+_console.setFormatter(logging.Formatter(
+    "%(levelname)s %(name)s [trace=%(trace_id)s]: %(message)s"))
+_console.addFilter(TraceIdFilter())
+root.addHandler(_console)
 
 
 @asynccontextmanager

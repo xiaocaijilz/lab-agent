@@ -9,6 +9,7 @@
 """
 
 import logging
+import threading
 
 from app.config import CHROMA_DIR, EMBEDDING_MODEL
 
@@ -22,6 +23,14 @@ QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
 _client = None
 _collection = None
 _model = None
+
+# 首次初始化互斥锁（⑧ 排查 RAG 抖动时发现）：sync 线程的 warm_up() 和首个
+# chat 请求的 retrieve() 会并发调 _ensure_init——chromadb rust 绑定的懒初始化
+# 不是线程安全的，两个线程同时首次建客户端必有一个拿到
+# "RustBindingsAPI object has no attribute 'bindings'"（已双线程复现，
+# 与线上日志逐字一致）。双重检查锁：锁外先快查已初始化的情况（99.9% 的
+# 调用路径），只有首次/失败重试才进临界区。
+_init_lock = threading.Lock()
 
 # 人工维护的文档（预约规则/流程指南）：检索时无条件附带，保证规则类问题必中
 _manual_docs: list[tuple[str, str]] = []
@@ -50,21 +59,26 @@ def _ensure_init() -> bool:
     global _client, _collection, _model
     if _model is not None and _collection is not None:
         return True
-    try:
-        import chromadb
-        from sentence_transformers import SentenceTransformer
+    # 双重检查锁：两个调用方（sync 线程 warm_up / 请求线程 retrieve）会并发
+    # 首次初始化，锁内再查一次防止第二个线程重复建客户端/模型
+    with _init_lock:
+        if _model is not None and _collection is not None:
+            return True
+        try:
+            import chromadb
+            from sentence_transformers import SentenceTransformer
 
-        client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-        collection = client.get_or_create_collection(
-            "lab_kb", metadata={"hnsw:space": "cosine"}
-        )
-        logger.info("RAG: 正在加载向量模型 %s（首次会先下载）…", EMBEDDING_MODEL)
-        model = SentenceTransformer(EMBEDDING_MODEL, device="cpu")
-    except Exception as exc:
-        logger.warning("RAG: 初始化失败（%s），聊天降级为纯 LLM 模式", exc)
-        return False
-    _client, _collection, _model = client, collection, model
-    return True
+            client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+            collection = client.get_or_create_collection(
+                "lab_kb", metadata={"hnsw:space": "cosine"}
+            )
+            logger.info("RAG: 正在加载向量模型 %s（首次会先下载）…", EMBEDDING_MODEL)
+            model = SentenceTransformer(EMBEDDING_MODEL, device="cpu")
+        except Exception as exc:
+            logger.warning("RAG: 初始化失败（%s），聊天降级为纯 LLM 模式", exc)
+            return False
+        _client, _collection, _model = client, collection, model
+        return True
 
 
 def warm_up() -> None:

@@ -58,7 +58,7 @@ public class ChatService {
                 .build();
     }
 
-    public void proxy(ChatRequest data, String authHeader, HttpServletResponse response) {
+    public void proxy(ChatRequest data, String authHeader, String traceId, HttpServletResponse response) {
         // messages 缺省归一空表（对齐 Pydantic default_factory=list）
         List<ChatMessageRequest> messages =
                 data.messages() == null ? List.of() : data.messages();
@@ -70,6 +70,7 @@ public class ChatService {
             throw new BusinessException(500, "服务器内部错误");
         }
 
+        log.info("AI 对话开始: traceId={}, 历史消息 {} 条", traceId, messages.size());
         AtomicBoolean responseStarted = new AtomicBoolean(false);
         try {
             webClient.post()
@@ -81,6 +82,11 @@ public class ChatService {
                         // 原样转发 Authorization 头：8001 会再验一遍 token
                         if (authHeader != null && !authHeader.isEmpty()) {
                             h.set(HttpHeaders.AUTHORIZATION, authHeader);
+                        }
+                        // ⑧ 对话 trace 带给 Python：两侧日志同一 id；Python 的
+                        // 工具调用再把这个头带回 Java 工具接口（链路第五层）
+                        if (traceId != null && !traceId.isEmpty()) {
+                            h.set("X-Trace-Id", traceId);
                         }
                     })
                     .bodyValue(body)
@@ -135,7 +141,9 @@ public class ChatService {
                         if (!responseStarted.get()) {
                             writeJson(response, 503, Result.error(503, "AI 服务未启动，请稍后重试"));
                         } else {
-                            log.warn("AI 服务连接中断: {}", e.getMessage());
+                            // ⑧ 这里在 Reactor 线程上回调：MDC 是线程局部变量，
+                            // 不跨 reactive 边界传播，所以显式拼 traceId（见计划文档 ⑧）
+                            log.warn("AI 服务连接中断: traceId={}, {}", traceId, e.getMessage());
                         }
                         return Mono.empty();
                     })
@@ -144,13 +152,13 @@ public class ChatService {
                             writeJson(response, 500, Result.error(500, "服务器内部错误"));
                         } else {
                             // 客户端 abort / 写入失败：响应已提交，只能记日志
-                            log.warn("chat 响应流写入中断: {}", e.getMessage());
+                            log.warn("chat 响应流写入中断: traceId={}, {}", traceId, e.getMessage());
                         }
                         return Mono.empty();
                     })
                     .block();
         } catch (Exception e) {
-            log.error("chat 代理异常", e);
+            log.error("chat 代理异常: traceId={}", traceId, e);
             if (!response.isCommitted()) {
                 writeJson(response, 500, Result.error(500, "服务器内部错误"));
             }

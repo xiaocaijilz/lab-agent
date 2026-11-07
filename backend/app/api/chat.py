@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from app.common.response import ErrorResponse, error
+from app.common.trace import new_trace_id, trace_id_var
 from app.config import LLM_API_KEY
 from app.dependencies.auth import get_current_user
 from app.models import User
@@ -44,13 +45,18 @@ async def chat(
     以该用户身份进行。
 
     返回：text/event-stream 流，事件协议见 services/chat.py 模块注释
-    （⑤ 起多一种 tool 事件：工具调用进度）。
+    （⑤ 起多一种 tool 事件，⑧ 起流首帧是 meta 事件带 trace_id）。
     """
     # 未配 key 时在开流之前挡掉：这里还能用全站统一的 JSON 错误格式。
     # 为什么不在 config.py 里 import 时报错？那样后端会直接启动失败，
     # 而 key 是用户后填的——宁可接口返回明确的提示，也别让系统挂掉。
     if not LLM_API_KEY:
         return error("AI 助手未配置：请在 backend/.env 填写 LLM_API_KEY 后重启后端", code=503)
+
+    # ⑧ trace_id：Java 代理已生成并放在 X-Trace-Id 头里，沿用即可；
+    # 直连 8001（评测脚本）没带头的场景本地兜底生成。ContextVar 在本请求
+    # 任务内可见——SSE 生成器、工具调用、to_thread 子线程的日志都能取到。
+    trace_id_var.set(request.headers.get("x-trace-id") or new_trace_id())
 
     # 前端的 fetch 流式解析不会因为这两行头失败，但加上没坏处：
     #   no-cache            → 防止中间层把"流"缓存成"一次性响应"

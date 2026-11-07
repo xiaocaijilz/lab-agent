@@ -11,9 +11,12 @@
  *   2. 401 时清登录态、踢回登录页（token 过期时点发送会走到这里）
  *
  * 两条响应路径靠响应头 content-type 区分（与后端 api/chat.py 约定）：
- *   text/event-stream → 流式事件：{type: "delta"|"tool"|"confirm_booking"|"done"|"error", ...}
+ *   text/event-stream → 流式事件：{type: "meta"|"delta"|"tool"|"confirm_booking"|"done"|"error", ...}
  *   其他（JSON）       → 开流之前就失败了（503 未配 key / 401 / 422），
  *                        按全站统一格式 {code, message, data} 取 message 提示
+ *
+ * ⑧ trace_id：流首帧 meta 事件带 trace_id（JSON 分支从响应头 X-Trace-Id 取），
+ * 失败提示自动拼上"（本次对话 ID：xxx）"——用户截图错误气泡即可复现整条链。
  */
 
 import { getToken, removeToken, removeUserInfo } from '@/utils/auth'
@@ -59,7 +62,10 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
   const contentType = res.headers.get('content-type') || ''
   if (!contentType.includes('text/event-stream')) {
     const body = await res.json().catch(() => null)
-    onError(body?.message || `请求失败（${res.status}）`)
+    // ⑧ Java 代理在响应头回传 trace（TraceIdFilter），失败提示带上对话 ID
+    const traceId = res.headers.get('x-trace-id')
+    const suffix = traceId ? `（本次对话 ID：${traceId}）` : ''
+    onError((body?.message || `请求失败（${res.status}）`) + suffix)
     // 与 request.js 拦截器行为对齐：401 清登录态踢回登录页
     if (res.status === 401) {
       removeToken()
@@ -74,6 +80,9 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
   const decoder = new TextDecoder('utf-8')
   let buffer = '' // 没凑成完整事件（\n\n 结尾）的残块先攒着
   let finished = false
+  let traceId = '' // ⑧ 流首帧 meta 事件带下来，失败提示拼"本次对话 ID"
+
+  const traceSuffix = () => (traceId ? `（本次对话 ID：${traceId}）` : '')
 
   while (true) {
     const { done, value } = await reader.read()
@@ -96,7 +105,8 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
         } catch {
           continue // 坏行跳过
         }
-        if (evt.type === 'delta') onDelta(evt.content)
+        if (evt.type === 'meta') traceId = evt.trace_id || ''
+        else if (evt.type === 'delta') onDelta(evt.content)
         else if (evt.type === 'tool') onTool?.(evt)
         else if (evt.type === 'confirm_booking') onConfirmBooking?.(evt.payload)
         else if (evt.type === 'done') {
@@ -104,7 +114,7 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
           onDone()
         } else if (evt.type === 'error') {
           finished = true
-          onError(evt.message)
+          onError(evt.message + traceSuffix())
         }
       }
     }
@@ -112,5 +122,5 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
 
   // 流被异常掐断（既没 done 也没 error，且不是用户主动停止）：
   // 已收到的内容留给页面，这里补一个提示
-  if (!finished && !signal?.aborted) onError('连接中断，请重试')
+  if (!finished && !signal?.aborted) onError('连接中断，请重试' + traceSuffix())
 }
