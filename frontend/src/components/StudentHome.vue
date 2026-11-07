@@ -5,7 +5,7 @@
   <div
     style="
       box-sizing: border-box;
-      padding: 24px 32px 32px;
+      padding: 32px 40px 40px;
       background-color: #fff;
       border: 1px solid #e4e7ed;
       border-radius: 8px;
@@ -13,7 +13,7 @@
     "
   >
     <!-- 欢迎行：和旧首页同款问候，加一行角色说明 -->
-    <div style="margin-bottom: 20px">
+    <div style="margin-bottom: 24px">
       <div style="font-size: 20px; font-weight: bold; color: #303133">
         欢迎你，{{ userInfo?.name }}
       </div>
@@ -23,7 +23,7 @@
     </div>
 
     <!-- 我的预约状态卡片：数据来自 /api/booking/my（全部=已取消/待审核/已通过/已拒绝/已过期） -->
-    <div v-loading="loading" style="display: flex; gap: 16px; margin-bottom: 20px">
+    <div v-loading="loading" style="display: flex; gap: 20px; margin-bottom: 24px">
       <div v-for="card in statCards" :key="card.label" class="stat-card">
         <div class="stat-value" :style="{ color: card.color }">{{ card.value }}</div>
         <div class="stat-label">{{ card.label }}</div>
@@ -31,7 +31,7 @@
     </div>
 
     <!-- 快捷入口：三个高频动作一键到达 -->
-    <div style="display: flex; gap: 16px">
+    <div style="display: flex; gap: 20px">
       <div v-for="link in quickLinks" :key="link.path" class="quick-card">
         <router-link :to="link.path" style="text-decoration: none; color: inherit">
           <div class="quick-icon" :style="{ backgroundColor: link.bg, color: link.color }">
@@ -46,7 +46,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Calendar, ChatDotRound, School } from '@element-plus/icons-vue'
 import { useUser } from '@/stores/user'
 import { getMyBookings } from '@/api/booking'
@@ -74,15 +74,37 @@ const quickLinks = [
   { path: '/manager/mybooking', title: '我的预约', desc: '查看审核进度、取消预约', icon: Calendar, bg: '#fdf6ec', color: '#E6A23C' }
 ]
 
-onMounted(async () => {
+let lastFetchedAt = 0
+
+async function loadData() {
   loading.value = true
   try {
     // page_size 拉 100：首页只是数个数，一次拉够避免翻页请求
     const res = await getMyBookings({ page: 1, page_size: 100 })
     myList.value = res.data.list || []
+    lastFetchedAt = Date.now()
   } finally {
     loading.value = false
   }
+}
+
+/** 切回本标签页时补一次刷新（与 AdminDashboard 同款）：刚在别的标签页
+ *  提交的预约，切回来不用重新进页面就能看到计数变化 */
+function handleVisibility() {
+  if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt > 5000) {
+    loadData()
+  }
+}
+
+onMounted(() => {
+  loadData()
+  window.addEventListener('focus', handleVisibility)
+  document.addEventListener('visibilitychange', handleVisibility)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', handleVisibility)
+  document.removeEventListener('visibilitychange', handleVisibility)
 })
 </script>
 

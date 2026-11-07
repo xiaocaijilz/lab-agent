@@ -1,24 +1,27 @@
 <template>
-  <!-- ⑮ 管理员首页看板：白卡片整体风格与其它管理页一致 -->
+  <!-- ⑮ 管理员首页看板：白卡片整体风格与其它管理页一致。
+       排版原则：区块间 24px、卡片内 20px+ 的呼吸感，AI 面板用轻量横条
+       （辅助信息不抢 KPI/图表的主视觉权重） -->
   <div
     v-loading="loading"
     style="
       box-sizing: border-box;
-      padding: 24px 32px 32px;
+      padding: 32px 40px 40px;
       background-color: #fff;
       border: 1px solid #e4e7ed;
       border-radius: 8px;
       box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
     "
   >
-    <!-- 标题行：和其它页面同款（灰竖条 + 加粗标题 + 底部横线） -->
+    <!-- 标题行：和其它页面同款（灰竖条 + 加粗标题 + 底部横线）。
+         右侧"更新时间"让轮询机制对用户可见——看到时间在走，就知道数据是活的 -->
     <div
       style="
         display: flex;
         align-items: center;
-        padding-bottom: 16px;
+        padding-bottom: 18px;
         border-bottom: 1px solid #e4e7ed;
-        margin-bottom: 20px;
+        margin-bottom: 24px;
       "
     >
       <span
@@ -31,19 +34,15 @@
         "
       ></span>
       <span style="font-size: 20px; font-weight: bold; color: #303133">首页看板</span>
-      <el-button
-        :icon="Refresh"
-        :loading="loading"
-        style="margin-left: auto"
-        @click="refreshAll"
-      >刷新</el-button>
+      <span class="updated-at">更新时间 {{ lastUpdated || '—' }}</span>
+      <el-button :icon="Refresh" :loading="loading" @click="refreshAll">刷新</el-button>
     </div>
 
     <!-- KPI 卡片行：五个核心数字，用 flex 均分（el-col 24 格除不尽 5） -->
-    <div style="display: flex; gap: 16px; margin-bottom: 16px">
+    <div style="display: flex; gap: 20px; margin-bottom: 24px">
       <div v-for="card in kpiCards" :key="card.label" class="kpi-card">
         <div class="kpi-icon" :style="{ backgroundColor: card.bg, color: card.color }">
-          <el-icon :size="22"><component :is="card.icon" /></el-icon>
+          <el-icon :size="24"><component :is="card.icon" /></el-icon>
         </div>
         <div>
           <div class="kpi-value">{{ card.value }}</div>
@@ -53,7 +52,7 @@
     </div>
 
     <!-- 趋势 + 状态分布 -->
-    <el-row :gutter="16" style="margin-bottom: 16px">
+    <el-row :gutter="24" style="margin-bottom: 24px">
       <el-col :span="14">
         <div class="chart-card">
           <div class="chart-title">近 7 天预约趋势</div>
@@ -69,7 +68,7 @@
     </el-row>
 
     <!-- 实验室热度 + 待审核快捷列表 -->
-    <el-row :gutter="16" style="margin-bottom: 16px">
+    <el-row :gutter="24" style="margin-bottom: 24px">
       <el-col :span="10">
         <div class="chart-card">
           <div class="chart-title">实验室热度 TOP5（近 30 天）</div>
@@ -111,13 +110,13 @@
     <!-- AI 面板：全栈+AI 的差异化模块，数据来自 Python AI 服务写入的 ai_usage 表 -->
     <div class="chart-card">
       <div class="chart-title">AI 助手用量（近 7 天）</div>
-      <div style="display: flex; gap: 16px; flex-wrap: wrap">
+      <div class="ai-strip">
         <div v-for="item in aiCards" :key="item.label" class="ai-stat">
           <div class="ai-value">{{ item.value }}</div>
           <div class="ai-label">{{ item.label }}</div>
         </div>
       </div>
-      <div style="margin-top: 10px; font-size: 12px; color: #909399">
+      <div class="ai-note">
         数据来源：AI 服务每次会话结束写入 ai_usage 表；成本按 DeepSeek 非高峰价
         （$0.22/$0.66 每 1M token）估算，仅统计真实登录用户会话
       </div>
@@ -150,6 +149,7 @@ const loading = ref(false)
 const overview = ref(null)
 const aiStats = ref(null)
 const pendingList = ref([])
+const lastUpdated = ref('')
 
 const trendRef = ref(null)
 const statusRef = ref(null)
@@ -264,6 +264,8 @@ async function renderAll() {
   }
 }
 
+let lastFetchedAt = 0
+
 async function refreshAll() {
   loading.value = true
   try {
@@ -277,8 +279,19 @@ async function refreshAll() {
     aiStats.value = ai.data
     pendingList.value = pending.data.list || []
     renderAll()
+    lastUpdated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    lastFetchedAt = Date.now()
   } finally {
     loading.value = false
+  }
+}
+
+/** 切回本标签页时补一次刷新：用户在别的标签页/别的账号下了单，切回来不用
+ *  干等 60 秒定时器。5 秒防抖兜住 focus 和 visibilitychange 连发（切标签
+ *  两个事件都会触发，只刷一次） */
+function handleVisibility() {
+  if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt > 5000) {
+    refreshAll()
   }
 }
 
@@ -312,19 +325,26 @@ async function handleReject(row) {
   refreshAll()
 }
 
-/** 图表跟着窗口缩放；定时器每 60 秒静默刷新一次（数字是活的） */
+/** 图表跟着窗口缩放 */
 function handleResize() {
   charts.forEach(c => c.resize())
 }
 
+// 刷新三通道：进页面拉一次 → 每 60 秒静默轮询 → 切回标签页/点按钮手动补。
+// 为什么轮询而不是 WebSocket 推送：看板数据量小、非实时敏感（审核流水的
+// 实时性由审核页承担），轮询最简且无需维护连接（面试点：按需选型）
 let timer = null
 onMounted(() => {
   refreshAll()
+  window.addEventListener('focus', handleVisibility)
+  document.addEventListener('visibilitychange', handleVisibility)
   window.addEventListener('resize', handleResize)
   timer = setInterval(refreshAll, 60_000)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('focus', handleVisibility)
+  document.removeEventListener('visibilitychange', handleVisibility)
   window.removeEventListener('resize', handleResize)
   if (timer) clearInterval(timer)
   charts.forEach(c => c.dispose())
@@ -336,16 +356,16 @@ onBeforeUnmount(() => {
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 18px 20px;
+  gap: 16px;
+  padding: 20px 24px;
   background-color: #fafafa;
   border: 1px solid #e4e7ed;
   border-radius: 8px;
 }
 .kpi-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -360,12 +380,18 @@ onBeforeUnmount(() => {
 .kpi-label {
   font-size: 13px;
   color: #909399;
-  margin-top: 2px;
+  margin-top: 4px;
+}
+.updated-at {
+  margin-left: auto;
+  margin-right: 12px;
+  font-size: 12px;
+  color: #909399;
 }
 .chart-card {
   border: 1px solid #e4e7ed;
   border-radius: 8px;
-  padding: 16px 20px;
+  padding: 20px 24px;
   background-color: #fff;
   height: 100%;
   box-sizing: border-box;
@@ -374,26 +400,36 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: bold;
   color: #303133;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+}
+.ai-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  row-gap: 12px;
 }
 .ai-stat {
-  flex: 1;
-  min-width: 130px;
-  padding: 14px 18px;
-  background-color: #fafafa;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  text-align: center;
+  padding: 0 32px;
+  border-left: 1px solid #ebeef5;
+}
+.ai-stat:first-child {
+  padding-left: 0;
+  border-left: none;
 }
 .ai-value {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: bold;
   color: #409eff;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 .ai-label {
-  font-size: 13px;
+  font-size: 12px;
   color: #909399;
-  margin-top: 4px;
+  margin-top: 2px;
+}
+.ai-note {
+  margin-top: 14px;
+  font-size: 12px;
+  color: #909399;
 }
 </style>

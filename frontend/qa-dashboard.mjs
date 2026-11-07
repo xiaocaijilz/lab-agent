@@ -64,6 +64,7 @@ export default async function run(page, ui) {
     })
     return {
       title: document.body.innerText.includes('首页看板'),
+      updatedAt: document.querySelector('.updated-at')?.innerText.replace('更新时间 ', '') ?? '',
       charts,
       kpi: [...document.querySelectorAll('.kpi-card')].map(c => c.innerText.replace(/\\n/g, ' | ')),
       ai: [...document.querySelectorAll('.ai-stat')].map(c => c.innerText.replace(/\\n/g, '=')),
@@ -76,6 +77,7 @@ export default async function run(page, ui) {
   const bar = admin.charts.find(c => c.type === 'bar')
   const adminChecks = {
     标题为首页看板: admin.title,
+    更新时间显示: /^\d{2}:\d{2}:\d{2}$/.test(admin.updatedAt),
     三张图都渲染: admin.charts.length === 3,
     折线图7天趋势: !!line && line.xData.length === 7 && line.seriesData.length === 7,
     环形图五种状态: !!pie && pie.seriesData.length >= 1 && pie.seriesData.every(d => typeof d.name === 'string' && typeof d.value === 'number'),
