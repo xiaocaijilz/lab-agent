@@ -277,7 +277,7 @@ async function refreshAll() {
     ])
     overview.value = ov.data
     aiStats.value = ai.data
-    pendingList.value = pending.data.list || []
+    pendingList.value = pending.data.items || []
     renderAll()
     lastUpdated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     lastFetchedAt = Date.now()

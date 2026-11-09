@@ -75,6 +75,10 @@ export default async function run(page, ui) {
   const line = admin.charts.find(c => c.type === 'line')
   const pie = admin.charts.find(c => c.type === 'pie')
   const bar = admin.charts.find(c => c.type === 'bar')
+  // ⑮ 踩坑：KPI 待审核数和待审核表格是两个接口（overview.pending_bookings
+  // vs booking/admin/list），曾因 PageData 字段名（items）读错成 list 导致
+  // KPI 有数、表格永远"暂无数据"——这里把两者绑起来断言
+  const pendingKpi = +(admin.kpi.find(t => t.includes('待审核'))?.match(/\d+/)?.[0] || 0)
   const adminChecks = {
     标题为首页看板: admin.title,
     更新时间显示: /^\d{2}:\d{2}:\d{2}$/.test(admin.updatedAt),
@@ -84,7 +88,7 @@ export default async function run(page, ui) {
     TOP5柱状图: !!bar && bar.yData.length >= 1 && bar.yData.length <= 5 && bar.seriesData.length === bar.yData.length,
     五个KPI卡片: admin.kpi.length === 5 && admin.kpi.every(t => /[0-9]+/.test(t)),
     AI面板六项: admin.ai.length === 6 && admin.ai.some(t => t.includes('预估成本')),
-    待审核不超5行: admin.pendingRows <= 5
+    待审核表格行数对齐KPI: admin.pendingRows === Math.min(pendingKpi, 5)
   }
 
   // ============ 学生（清 token 回登录页，换学生账号） ============

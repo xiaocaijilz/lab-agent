@@ -81,7 +81,7 @@ async function loadData() {
   try {
     // page_size 拉 100：首页只是数个数，一次拉够避免翻页请求
     const res = await getMyBookings({ page: 1, page_size: 100 })
-    myList.value = res.data.list || []
+    myList.value = res.data.items || []
     lastFetchedAt = Date.now()
   } finally {
     loading.value = false
