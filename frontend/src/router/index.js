@@ -98,11 +98,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
           component: () => import('@/views/auditlog.vue')
         },
-        // AI 助手：登录即可访问（学生和管理员都能用，不加 requiresAdmin），
-        // 左侧菜单对所有角色可见；后端 /api/chat 挂 get_current_user 兜底
+        // AI 助手：学生专属（2026-11-09 起）。meta.studentOnly 由全局守卫拦下
+        // 管理员——与 requiresAdmin 对称的体验层拦截；后端 /api/chat 还有 403 兜底
         {
           path: '/manager/chat',
           name: 'Chat',
+          meta: { studentOnly: true },
           component: () => import('@/views/chat.vue')
         },
         // 个人信息页：从右上角下拉菜单的"个人信息"进来
@@ -152,6 +153,17 @@ router.beforeEach((to) => {
     const info = getUserInfo()
     if (!info || info.role !== 'admin') {
       ElMessage.warning('仅管理员可访问')
+      return { name: 'Home' }
+    }
+  }
+
+  // 2.5 学生专属页面（AI 助手）：管理员被拦回首页。与 requiresAdmin 对称的
+  //     体验层拦截，真正的产品边界由后端 /api/chat 的角色校验把关——
+  //     管理员即使改 localStorage 骗过这里，接口仍会 403
+  if (to.meta.studentOnly) {
+    const info = getUserInfo()
+    if (info && info.role === 'admin') {
+      ElMessage.info('AI 助手仅学生可用')
       return { name: 'Home' }
     }
   }

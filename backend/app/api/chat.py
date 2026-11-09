@@ -1,9 +1,10 @@
-"""AI 对话助手接口：POST /api/chat（登录即可用，流式返回）
+"""AI 对话助手接口：POST /api/chat（学生可用，流式返回）
 
 和别的接口不一样的地方：成功响应不是统一 JSON 格式，而是
-text/event-stream 流（回答逐字推给前端）。两类失败仍走统一 JSON 格式：
+text/event-stream 流（回答逐字推给前端）。失败仍走统一 JSON 格式：
     1. 后端还没配 LLM_API_KEY → 503（在开流之前判断，还能返回普通 JSON）
     2. 未登录 / 参数不合法 → 401 / 422（由 get_current_user 依赖和全局异常处理器负责）
+    3. 管理员 → 403（⑳ admin AI 角色化决定不做，AI 助手收敛为学生端入口）
 流开始之后才发生的失败（key 错误、超时、断网）以 SSE error 事件通知前端，
 见 services/chat.py。前端靠响应头 content-type 区分这两条路（api/chat.js）。
 """
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
     "",
     responses={
         401: {"model": ErrorResponse, "description": "未登录 / token 无效或过期"},
+        403: {"model": ErrorResponse, "description": "管理员不可用（AI 助手仅学生可用）"},
         422: {"model": ErrorResponse, "description": "请求参数不符合要求（历史消息超过 20 条等）"},
         503: {"model": ErrorResponse, "description": "后端未配置 LLM_API_KEY"},
     },
@@ -37,8 +39,9 @@ async def chat(
 ):
     """AI 对话（POST /api/chat）
 
-    权限：登录即可（get_current_user）——学生和管理员都能用，user 参数
-    和别的接口一样是"挂权限依赖"的载体，函数体里用不上。
+    权限：登录即可（get_current_user），但管理员 403——⑳ admin AI 角色化
+    决定不做（待审核查询与看板重复、审核建议需求弱），AI 助手收敛为学生端
+    智能预约入口。三层拦截：前端菜单隐藏 → 路由守卫 → 本接口角色校验。
 
     ⑤ 起把原始 Authorization 头透传给 stream_chat：工具模式下调 Java
     只读接口要用同一个用户 token（Java 端共享 JWT 密钥验签），查询天然
@@ -47,6 +50,9 @@ async def chat(
     返回：text/event-stream 流，事件协议见 services/chat.py 模块注释
     （⑤ 起多一种 tool 事件，⑧ 起流首帧是 meta 事件带 trace_id）。
     """
+    if user.role == "admin":
+        return error("AI 助手仅学生可用", code=403)
+
     # 未配 key 时在开流之前挡掉：这里还能用全站统一的 JSON 错误格式。
     # 为什么不在 config.py 里 import 时报错？那样后端会直接启动失败，
     # 而 key 是用户后填的——宁可接口返回明确的提示，也别让系统挂掉。

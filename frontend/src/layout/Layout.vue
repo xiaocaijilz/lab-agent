@@ -45,9 +45,10 @@
               <el-icon><icon-menu /></el-icon>
               <span>系统首页</span>
             </el-menu-item>
-            <!-- AI 助手：学生和管理员都能用（不加 v-if，和按角色渲染的
-                 其他菜单项不同）；后端 /api/chat 只挂登录权限兜底 -->
-            <el-menu-item index="/manager/chat">
+            <!-- AI 助手：学生专属菜单（2026-11-09 起从管理员端移除——⑳ admin AI
+                 角色化决定不做，AI 助手定位收敛为学生端智能预约入口）。
+                 直接输 URL 会被路由守卫拦回首页，后端 /api/chat 还有 403 兜底 -->
+            <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/chat">
               <el-icon><ChatDotRound /></el-icon>
               <span>AI 助手</span>
             </el-menu-item>

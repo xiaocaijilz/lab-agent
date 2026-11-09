@@ -1,5 +1,7 @@
 /**
  * ⑮ 首页看板浏览器验收：管理员看板（数据断言）+ 学生轻量首页
+ * + AI 助手角色边界（2026-11-09：管理员菜单无入口 / 直输 URL 被守卫拦回 /
+ * 接口 403 兜底，学生侧菜单与聊天不受影响）
  *
  * 用法：node C:/Users/86187/.claude/skills/browser-automation/browser.mjs \
  *        http://localhost:5173/login --script ./qa-dashboard.mjs
@@ -79,6 +81,10 @@ export default async function run(page, ui) {
   // vs booking/admin/list），曾因 PageData 字段名（items）读错成 list 导致
   // KPI 有数、表格永远"暂无数据"——这里把两者绑起来断言
   const pendingKpi = +(admin.kpi.find(t => t.includes('待审核'))?.match(/\d+/)?.[0] || 0)
+  // 菜单角色边界（2026-11-09）：AI 助手从管理员端移除，管理员菜单不应出现
+  const adminMenu = await page.evaluate(() =>
+    [...document.querySelectorAll('.el-menu-item')].map(i => i.innerText.trim()).filter(Boolean)
+  )
   const adminChecks = {
     标题为首页看板: admin.title,
     更新时间显示: /^\d{2}:\d{2}:\d{2}$/.test(admin.updatedAt),
@@ -88,8 +94,27 @@ export default async function run(page, ui) {
     TOP5柱状图: !!bar && bar.yData.length >= 1 && bar.yData.length <= 5 && bar.seriesData.length === bar.yData.length,
     五个KPI卡片: admin.kpi.length === 5 && admin.kpi.every(t => /[0-9]+/.test(t)),
     AI面板六项: admin.ai.length === 6 && admin.ai.some(t => t.includes('预估成本')),
-    待审核表格行数对齐KPI: admin.pendingRows === Math.min(pendingKpi, 5)
+    待审核表格行数对齐KPI: admin.pendingRows === Math.min(pendingKpi, 5),
+    管理员菜单无AI助手: !adminMenu.includes('AI 助手')
   }
+
+  // ============ 角色边界（2026-11-09：AI 助手从管理员端移除） ============
+  // 守卫层：管理员直输 /manager/chat 应被 studentOnly 拦回首页
+  await page.goto('http://localhost:5173/manager/chat')
+  await page.waitForURL('**/manager/home', { timeout: 15000 })
+  adminChecks.管理员直输聊天URL被拦回首页 = true
+  // 后端兜底层：管理员 token 调 /api/chat 应 403（该 403 是故意探测，属预期）
+  const chat403 = await page.evaluate(async () => {
+    const t = localStorage.getItem('token')
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] })
+    })
+    const body = await r.json().catch(() => null)
+    return { status: r.status, code: body?.code, message: body?.message || '' }
+  })
+  adminChecks.管理员聊天接口403 = chat403.status === 403 && chat403.code === 403 && chat403.message.includes('学生')
 
   // ============ 学生（清 token 回登录页，换学生账号） ============
   await page.evaluate(() => localStorage.clear())
@@ -110,11 +135,15 @@ export default async function run(page, ui) {
       statsCards: cards.slice(0, 4)
     }
   })
+  const studentMenu = await page.evaluate(() =>
+    [...document.querySelectorAll('.el-menu-item')].map(i => i.innerText.trim()).filter(Boolean)
+  )
   const studentChecks = {
     欢迎语: student.hasWelcome,
     四个统计卡: student.hasStats,
     三个快捷入口: student.quickLinks,
-    无管理员图表: !student.hasAdminCharts
+    无管理员图表: !student.hasAdminCharts,
+    学生菜单有AI助手: studentMenu.includes('AI 助手')
   }
 
   return {
