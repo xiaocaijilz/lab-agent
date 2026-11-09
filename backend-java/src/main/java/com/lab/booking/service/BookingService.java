@@ -19,6 +19,7 @@ import com.lab.booking.entity.User;
 import com.lab.booking.mapper.BookingMapper;
 import com.lab.booking.mapper.EquipmentMapper;
 import com.lab.booking.mapper.LabMapper;
+import com.lab.booking.ws.NotificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,13 +55,16 @@ public class BookingService {
     private final LabMapper labMapper;
     private final EquipmentMapper equipmentMapper;
     private final BookingLock bookingLock;
+    private final NotificationService notificationService;
 
     public BookingService(BookingMapper bookingMapper, LabMapper labMapper,
-                          EquipmentMapper equipmentMapper, BookingLock bookingLock) {
+                          EquipmentMapper equipmentMapper, BookingLock bookingLock,
+                          NotificationService notificationService) {
         this.bookingMapper = bookingMapper;
         this.labMapper = labMapper;
         this.equipmentMapper = equipmentMapper;
         this.bookingLock = bookingLock;
+        this.notificationService = notificationService;
     }
 
     /** 惰性过期：待审核且时段已结束 → 4。批量 UPDATE，不刷 update_time（对齐 Python） */
@@ -435,6 +439,8 @@ public class BookingService {
                 .eq(Booking::getId, bookingId)
                 .set(Booking::getStatus, 2)
                 .set(Booking::getUpdateTime, LocalDateTime.now()));
+        // ⑲ 落库成功后实时推给学生（推送内部全 try/catch，失败不影响审核结果）
+        notificationService.notifyReviewResult(booking, 2);
         return Result.success();
     }
 
@@ -463,6 +469,8 @@ public class BookingService {
                 .eq(Booking::getId, bookingId)
                 .set(Booking::getStatus, 3)
                 .set(Booking::getUpdateTime, LocalDateTime.now()));
+        // ⑲ 落库成功后实时推给学生（推送内部全 try/catch，失败不影响审核结果）
+        notificationService.notifyReviewResult(booking, 3);
         return Result.success();
     }
 

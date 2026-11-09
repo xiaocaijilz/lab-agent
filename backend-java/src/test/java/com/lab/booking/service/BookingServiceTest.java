@@ -2,6 +2,7 @@ package com.lab.booking.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lab.booking.common.BookingLock;
 import com.lab.booking.common.BusinessException;
@@ -15,6 +16,7 @@ import com.lab.booking.entity.User;
 import com.lab.booking.mapper.BookingMapper;
 import com.lab.booking.mapper.EquipmentMapper;
 import com.lab.booking.mapper.LabMapper;
+import com.lab.booking.ws.NotificationService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,8 +32,11 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -62,6 +67,8 @@ class BookingServiceTest {
     private EquipmentMapper equipmentMapper;
     @Mock
     private BookingLock bookingLock;
+    @Mock
+    private NotificationService notificationService;
 
     private BookingService service;
 
@@ -131,7 +138,7 @@ class BookingServiceTest {
             ((Runnable) inv.getArgument(3)).run();
             return null;
         }).when(bookingLock).withLocks(anyLong(), anyLong(), anyString(), any(Runnable.class));
-        service = new BookingService(bookingMapper, labMapper, equipmentMapper, bookingLock);
+        service = new BookingService(bookingMapper, labMapper, equipmentMapper, bookingLock, notificationService);
     }
 
     /**
@@ -275,5 +282,62 @@ class BookingServiceTest {
         when(bookingMapper.expireStale(any(LocalDate.class), anyString())).thenReturn(3);
         assertThat(service.expireStaleSweep()).isEqualTo(3);
         verify(bookingMapper).expireStale(any(LocalDate.class), anyString());
+    }
+
+    // ==================== ⑲ WebSocket 审核通知（approve/reject 的后置推送） ====================
+
+    /** 待审核（status=1）预约实体，approve/reject 用例共用 */
+    private static Booking pendingBooking() {
+        Booking b = new Booking();
+        b.setId(42L);
+        b.setUserId(7L);
+        b.setLabId(1L);
+        b.setEquipmentId(null);
+        b.setBookDate(DATE);
+        b.setStartTime("09:00");
+        b.setEndTime("10:00");
+        b.setStatus(1);
+        return b;
+    }
+
+    @Test
+    @DisplayName("⑲ 审核通过：落库 status=2 之后推送通知（同一实体 + 目标状态 2）")
+    void approveUpdatesAndPushesNotification() {
+        when(bookingMapper.selectById(42L)).thenReturn(pendingBooking());
+        Result<Void> result = service.approveBooking(42L);
+        assertThat(result.code()).isEqualTo(200);
+        // 落库：update(null, wrapper)，SET 段含 status 且参数值是 2
+        ArgumentCaptor<LambdaUpdateWrapper<Booking>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(bookingMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getSqlSet()).contains("status=");
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs()).containsValue(2);
+        // 推送发生在落库成功之后、携带同一实体与目标状态 2
+        verify(notificationService).notifyReviewResult(any(Booking.class), eq(2));
+    }
+
+    @Test
+    @DisplayName("⑲ 审核拒绝：落库 status=3 之后推送通知（同一实体 + 目标状态 3）")
+    void rejectUpdatesAndPushesNotification() {
+        when(bookingMapper.selectById(42L)).thenReturn(pendingBooking());
+        Result<Void> result = service.rejectBooking(42L);
+        assertThat(result.code()).isEqualTo(200);
+        ArgumentCaptor<LambdaUpdateWrapper<Booking>> wrapperCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(bookingMapper).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getValue().getSqlSet()).contains("status=");
+        assertThat(wrapperCaptor.getValue().getParamNameValuePairs()).containsValue(3);
+        verify(notificationService).notifyReviewResult(any(Booking.class), eq(3));
+    }
+
+    @Test
+    @DisplayName("⑲ 审核校验失败：已通过的单重复通过被拒，不落库也不推送")
+    void approveRejectedStateDoesNotPush() {
+        Booking already = pendingBooking();
+        already.setStatus(2);
+        when(bookingMapper.selectById(42L)).thenReturn(already);
+        assertBusinessError(() -> service.approveBooking(42L), 400, "该预约已通过，无法通过");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
     }
 }

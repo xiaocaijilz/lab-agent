@@ -46,9 +46,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Calendar, ChatDotRound, School } from '@element-plus/icons-vue'
 import { useUser } from '@/stores/user'
+import { useNotice } from '@/stores/notice'
 import { getMyBookings } from '@/api/booking'
 
 const { userInfo } = useUser()
@@ -105,6 +106,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('focus', handleVisibility)
   document.removeEventListener('visibilitychange', handleVisibility)
+})
+
+// ⑲ 人正停在首页时收到审核推送 → 四卡计数立刻刷新。和上面的 focus 补刷
+// 互补：focus 兜"别的标签页改了没看到"，WS 兜"本页挂着时服务端变了"——
+// 后台标签页也能收到（WS 不依赖页面焦点）
+const { last } = useNotice()
+watch(last, () => {
+  loadData()
 })
 </script>
 

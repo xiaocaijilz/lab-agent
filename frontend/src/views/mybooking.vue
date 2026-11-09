@@ -111,9 +111,10 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cancelBooking, getMyBookings } from '@/api/booking'
+import { useNotice } from '@/stores/notice'
 
 // 今天的日期（本地时区，YYYY-MM-DD）：与后端 book_date 字符串直接比较，
 // 日期已过的预约不给取消入口（后端取消接口同样会拒，这里只是不展示）
@@ -221,6 +222,14 @@ function handleCurrentChange() {
 
 // 进页面：拉第一页列表
 onMounted(() => {
+  loadList()
+})
+
+// ⑲ 人正停在本页时收到审核推送 → 列表立刻刷新（状态列当场变色），不用手动刷新。
+// 每条通知都是新对象引用，watch(last) 每次推送都会触发；不在本页时组件已卸载，
+// 下次进来自有 onMounted 拉最新数据
+const { last } = useNotice()
+watch(last, () => {
   loadList()
 })
 </script>

@@ -41,9 +41,13 @@
       <el-container class="layout-body">
         <el-aside width="220px">
           <el-menu style="height: 100%" router :default-active="$route.path">
+            <!-- ⑲ 徽标：学生收到审核通知后，系统首页和我的预约两个入口带未读数
+                 （el-badge 的 hidden 控制显示；进入这两页时路由 watch 清零） -->
             <el-menu-item index="/manager/home">
               <el-icon><icon-menu /></el-icon>
-              <span>系统首页</span>
+              <el-badge :value="unread" :hidden="unread === 0" :offset="[4, 0]" style="width: 100%">
+                <span>系统首页</span>
+              </el-badge>
             </el-menu-item>
             <!-- AI 助手：学生专属菜单（2026-11-09 起从管理员端移除——⑳ admin AI
                  角色化决定不做，AI 助手定位收敛为学生端智能预约入口）。
@@ -83,7 +87,9 @@
                  已通过/已拒绝/已过期，管理员审核入口是上面的"审核预约"） -->
             <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/mybooking">
               <el-icon><Calendar /></el-icon>
-              <span>我的预约</span>
+              <el-badge :value="unread" :hidden="unread === 0" :offset="[4, 0]" style="width: 100%">
+                <span>我的预约</span>
+              </el-badge>
             </el-menu-item>
             <!-- 用户管理：只对管理员显示。隐藏菜单只是"看不到入口"，
                  后端接口还有 require_admin 兜底——直接输 URL 会被路由守卫 + 接口 403 双重拦截 -->
@@ -108,18 +114,67 @@
 </template>
 
 <script setup>
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document } from '@element-plus/icons-vue'
-import { ElLoading, ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { ElLoading, ElMessage, ElNotification } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import { useUser } from '@/stores/user'
+import { useNotice } from '@/stores/notice'
+import { connectWs, disconnectWs } from '@/utils/ws'
 import { logout } from '@/api/auth'
 
 const router = useRouter()
+const route = useRoute()
 
 // userInfo：右上角显示姓名和头像（响应式——资料页改了 name/avatar 后这里自动刷新）；
 // clearLoginData：退出登录用，localStorage 和内存里的 userInfo 一起清，
 // 避免残留上一个用户的姓名（详见 utils/user.js）
 const { userInfo, clearLoginData } = useUser()
+// ⑲ 审核通知状态：unread 未读数（菜单徽标）、last 最近一条（页面 watch 刷新用）
+const { unread, pushNotice, clearUnread } = useNotice()
+
+// ==================== ⑲ WebSocket 审核通知（学生登录即连、退出即断） ====================
+// WS 不依赖页面焦点：后台标签页/最小化也能收（和看板的 focus 补刷互补）。
+// 只给非管理员连：通知场景只有"审核结果推给学生"，管理员不产生订阅。
+// 服务端推送的每条消息都在这里按 type 分发，UI 联动走 notice store。
+
+/** WS 消息分发：booking_review = 审核通过/拒绝推送 */
+function handleWsMessage(msg) {
+  if (msg.type !== 'booking_review') {
+    return
+  }
+  pushNotice(msg) // 徽标 + 页面刷新联动（mybooking/StudentHome watch last）
+  const approved = msg.status === 2
+  // 弹窗：全局右下角，页面不可见时也弹（浏览器通知权限另说，这里用站内弹窗）
+  ElNotification({
+    title: approved ? '预约审核通过' : '预约审核未通过',
+    message: msg.message,
+    type: approved ? 'success' : 'error',
+    duration: 6000
+  })
+}
+
+onMounted(() => {
+  if (userInfo.value?.role !== 'admin') {
+    connectWs(handleWsMessage)
+  }
+})
+
+// 退出登录走路由跳转时组件卸载，这里是"断开 WS"的兜底（正常路径在
+// handleCommand 的 finally 里主动断，见下）
+onBeforeUnmount(() => {
+  disconnectWs()
+})
+
+// 进入首页/我的预约（审核状态的两处展示页）→ 徽标清零：看过了就不再提醒
+watch(
+  () => route.path,
+  (path) => {
+    if (path === '/manager/home' || path === '/manager/mybooking') {
+      clearUnread()
+    }
+  }
+)
 
 // 下拉菜单里点了某一项时触发，command 就是被点那一项上写的 command 值
 const handleCommand = async (command) => {
@@ -156,6 +211,9 @@ const handleCommand = async (command) => {
     console.warn('退出接口调用失败，仍清理本地登录态：', e)
   } finally {
     loading.close() // 关掉遮罩
+    // ⑲ 先断 WS 再清登录态：晚一步的话，断线重连逻辑可能拿着已吊销的
+    // token 去重试（白打一轮 401 握手）
+    disconnectWs()
     // 清空登录态：路由守卫有"已登录访问登录页会弹回后台"的规则，
     // 不清 token 的话下面跳 /login 会被守卫弹回后台，退出登录等于没退。
     // clearLoginData 同时清 localStorage 和内存状态（见 utils/user.js）
