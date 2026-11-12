@@ -41,13 +41,16 @@
       <el-container class="layout-body">
         <el-aside width="220px">
           <el-menu style="height: 100%" router :default-active="$route.path">
-            <!-- ⑲ 徽标：学生收到审核通知后，系统首页和我的预约两个入口带未读数
-                 （el-badge 的 hidden 控制显示；进入这两页时路由 watch 清零） -->
+            <!-- ⑲ 徽标：学生收到审核通知后，系统首页和我的预约两个入口带未读数。
+                 用行内胶囊（.menu-unread）而不是 el-badge——el-badge 的角标是
+                 绝对定位挂在内容右上角并向上凸出，菜单第一项（系统首页）的角标
+                 顶部会越过菜单上缘，被上方 header 的下框裁掉（layout-body 有
+                 overflow:hidden），显示成半截。胶囊随行内流式布局垂直居中，
+                 任何位置都不会被裁。进入这两页时路由 watch 清零 -->
             <el-menu-item index="/manager/home">
               <el-icon><icon-menu /></el-icon>
-              <el-badge :value="unread" :hidden="unread === 0" :offset="[4, 0]" style="width: 100%">
-                <span>系统首页</span>
-              </el-badge>
+              <span>系统首页</span>
+              <span v-if="unread > 0" class="menu-unread">{{ unread > 99 ? '99+' : unread }}</span>
             </el-menu-item>
             <!-- AI 助手：学生专属菜单（2026-11-09 起从管理员端移除——⑳ admin AI
                  角色化决定不做，AI 助手定位收敛为学生端智能预约入口）。
@@ -83,13 +86,25 @@
               <el-icon><Checked /></el-icon>
               <span>审核预约</span>
             </el-menu-item>
+            <!-- ㉕ 设备报修管理：管理员专属菜单（学生端入口是"我的报修"）。
+                 直接输 URL 会被路由守卫 + 后端 @RequireAdmin 双重拦截 -->
+            <el-menu-item v-if="userInfo?.role === 'admin'" index="/manager/repairadmin">
+              <el-icon><Tools /></el-icon>
+              <span>设备报修管理</span>
+            </el-menu-item>
             <!-- 我的预约：学生查看/取消自己的预约（含审核状态：待审核/
                  已通过/已拒绝/已过期，管理员审核入口是上面的"审核预约"） -->
             <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/mybooking">
               <el-icon><Calendar /></el-icon>
-              <el-badge :value="unread" :hidden="unread === 0" :offset="[4, 0]" style="width: 100%">
-                <span>我的预约</span>
-              </el-badge>
+              <span>我的预约</span>
+              <span v-if="unread > 0" class="menu-unread">{{ unread > 99 ? '99+' : unread }}</span>
+            </el-menu-item>
+            <!-- ㉕ 我的报修：学生提交/跟进设备报修（入口在实验室设备页的
+                 "报修"按钮，这里看处理进度时间线）。学生专属（后端 @RequireStudent） -->
+            <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/myrepair">
+              <el-icon><Tools /></el-icon>
+              <span>我的报修</span>
+              <span v-if="unread > 0" class="menu-unread">{{ unread > 99 ? '99+' : unread }}</span>
             </el-menu-item>
             <!-- 用户管理：只对管理员显示。隐藏菜单只是"看不到入口"，
                  后端接口还有 require_admin 兜底——直接输 URL 会被路由守卫 + 接口 403 双重拦截 -->
@@ -115,7 +130,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, watch } from 'vue'
-import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document } from '@element-plus/icons-vue'
+import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document, Tools } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage, ElNotification } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUser } from '@/stores/user'
@@ -131,32 +146,71 @@ const route = useRoute()
 // 避免残留上一个用户的姓名（详见 utils/user.js）
 const { userInfo, clearLoginData } = useUser()
 // ⑲ 审核通知状态：unread 未读数（菜单徽标）、last 最近一条（页面 watch 刷新用）
-const { unread, pushNotice, clearUnread } = useNotice()
+const { unread, pushNotice, fetchUnread, clearUnread } = useNotice()
 
 // ==================== ⑲ WebSocket 审核通知（学生登录即连、退出即断） ====================
 // WS 不依赖页面焦点：后台标签页/最小化也能收（和看板的 focus 补刷互补）。
 // 只给非管理员连：通知场景只有"审核结果推给学生"，管理员不产生订阅。
 // 服务端推送的每条消息都在这里按 type 分发，UI 联动走 notice store。
 
-/** WS 消息分发：booking_review = 审核通过/拒绝推送 */
+/** WS 消息分发：booking_review = 审核通过/拒绝推送；repair_update = 报修进展推送 */
 function handleWsMessage(msg) {
-  if (msg.type !== 'booking_review') {
+  if (msg.type === 'booking_review') {
+    pushNotice(msg) // 徽标 + 页面刷新联动（mybooking/StudentHome watch last）
+    const approved = msg.status === 2
+    // 弹窗：全局右下角，页面不可见时也弹（浏览器通知权限另说，这里用站内弹窗）
+    ElNotification({
+      title: approved ? '预约审核通过' : '预约审核未通过',
+      message: msg.message,
+      type: approved ? 'success' : 'error',
+      duration: 6000
+    })
     return
   }
-  pushNotice(msg) // 徽标 + 页面刷新联动（mybooking/StudentHome watch last）
-  const approved = msg.status === 2
-  // 弹窗：全局右下角，页面不可见时也弹（浏览器通知权限另说，这里用站内弹窗）
-  ElNotification({
-    title: approved ? '预约审核通过' : '预约审核未通过',
-    message: msg.message,
-    type: approved ? 'success' : 'error',
-    duration: 6000
-  })
+  if (msg.type === 'repair_update') {
+    pushNotice(msg) // 徽标 + 页面刷新联动（myrepair/myrepairdetail watch last）
+    // ㉕ 报修进展弹窗：驳回=warning，完成=success，受理/维修中=info（中性色）
+    const type = msg.status === 4 ? 'warning' : msg.status === 3 ? 'success' : 'info'
+    const titleMap = { 1: '报修单已受理', 2: '报修单维修中', 3: '报修单已完成', 4: '报修单已驳回' }
+    ElNotification({
+      title: titleMap[msg.status] || '报修单状态更新',
+      message: msg.message,
+      type,
+      duration: 6000
+    })
+  }
 }
 
 onMounted(() => {
   if (userInfo.value?.role !== 'admin') {
     connectWs(handleWsMessage)
+    // ㉓ 离线补偿：登录时拉 DB 未读——学生离线期间的审核结果 WS 当时推不到，
+    // 落在 notification 表里，这里补上徽标 + 弹最新一条提醒。
+    // 拉取失败静默（徽标没有也不影响主体功能，通知事实在"我的预约"状态里）
+    fetchUnread()
+      .then((items) => {
+        if (!items || items.length === 0) {
+          return
+        }
+        const latest = items[0]
+        const rest = unread.value - 1
+        // ㉕ 补拉的最新一条可能是报修进展：颜色按类型分（驳回 warning/
+        // 完成 success/其余 info），预约审核维持 success/error 两色
+        let type
+        if (latest.type === 'repair_update') {
+          type = latest.title === '报修单已驳回' ? 'warning'
+            : latest.title === '报修单已完成' ? 'success' : 'info'
+        } else {
+          type = latest.title === '预约审核通过' ? 'success' : 'error'
+        }
+        ElNotification({
+          title: latest.title,
+          message: latest.message + (rest > 0 ? `（还有 ${rest} 条未读，详见我的预约/我的报修）` : ''),
+          type,
+          duration: 6000
+        })
+      })
+      .catch(() => {})
   }
 })
 
@@ -166,11 +220,12 @@ onBeforeUnmount(() => {
   disconnectWs()
 })
 
-// 进入首页/我的预约（审核状态的两处展示页）→ 徽标清零：看过了就不再提醒
+// 进入首页/我的预约/我的报修（通知的三处展示页）→ 徽标清零：看过了就不再提醒
 watch(
   () => route.path,
   (path) => {
-    if (path === '/manager/home' || path === '/manager/mybooking') {
+    if (path === '/manager/home' || path === '/manager/mybooking'
+        || path === '/manager/myrepair' || path.startsWith('/manager/myrepair/')) {
       clearUnread()
     }
   }
@@ -240,5 +295,22 @@ const handleCommand = async (command) => {
 .layout-body {
   min-height: 0;
   overflow: hidden;
+}
+
+/* ⑲ 菜单未读数胶囊：贴菜单项右端、垂直居中，替代被裁掉的 el-badge 角标。
+   el-menu-item 是 flex 布局，margin-left:auto 把胶囊顶到行尾；
+   min-width 保证 1 位数也有标准圆形比例，99 以上前端截成 "99+" */
+.menu-unread {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background-color: #f56c6c;
+  color: #fff;
+  font-size: 12px;
+  text-align: center;
+  box-sizing: border-box;
 }
 </style>

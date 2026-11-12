@@ -25,6 +25,8 @@ public class EquipmentOut {
     private String description;
     private String img;
     private Integer status;
+    /** ㉕ 停用原因：报修单ID=报修停用；NULL=人工停用或未停用（前端"维修中"标签数据源） */
+    private Long disableReason;
     private LocalDateTime createTime;
 
     public EquipmentOut() {
@@ -33,7 +35,8 @@ public class EquipmentOut {
     /** 服务层手工构造用（create/update 接口返回单条时） */
     public EquipmentOut(Long id, Long labId, String labName, String labLocation, Integer labCapacity,
                         String labOpenTime, String labCloseTime, String name, String spec, Integer quantity,
-                        String description, String img, Integer status, LocalDateTime createTime) {
+                        String description, String img, Integer status, Long disableReason,
+                        LocalDateTime createTime) {
         this.id = id;
         this.labId = labId;
         this.labName = labName;
@@ -47,6 +50,7 @@ public class EquipmentOut {
         this.description = description;
         this.img = img;
         this.status = status;
+        this.disableReason = disableReason;
         this.createTime = createTime;
     }
 
@@ -152,6 +156,14 @@ public class EquipmentOut {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getDisableReason() {
+        return disableReason;
+    }
+
+    public void setDisableReason(Long disableReason) {
+        this.disableReason = disableReason;
     }
 
     public LocalDateTime getCreateTime() {

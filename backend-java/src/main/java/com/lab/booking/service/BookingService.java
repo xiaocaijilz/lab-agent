@@ -14,6 +14,7 @@ import com.lab.booking.dto.response.BookingOut;
 import com.lab.booking.dto.response.PageData;
 import com.lab.booking.entity.Booking;
 import com.lab.booking.entity.Equipment;
+import com.lab.booking.entity.EquipmentRepair;
 import com.lab.booking.entity.Lab;
 import com.lab.booking.entity.User;
 import com.lab.booking.mapper.BookingMapper;
@@ -28,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
 /**
  * 预约业务逻辑，1:1 对齐 services/booking.py（错误文案逐字一致、校验顺序一致）。
@@ -50,21 +52,24 @@ public class BookingService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingService.class);
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     private final BookingMapper bookingMapper;
     private final LabMapper labMapper;
     private final EquipmentMapper equipmentMapper;
     private final BookingLock bookingLock;
     private final NotificationService notificationService;
+    private final RepairService repairService;
 
     public BookingService(BookingMapper bookingMapper, LabMapper labMapper,
                           EquipmentMapper equipmentMapper, BookingLock bookingLock,
-                          NotificationService notificationService) {
+                          NotificationService notificationService, RepairService repairService) {
         this.bookingMapper = bookingMapper;
         this.labMapper = labMapper;
         this.equipmentMapper = equipmentMapper;
         this.bookingLock = bookingLock;
         this.notificationService = notificationService;
+        this.repairService = repairService;
     }
 
     /** 惰性过期：待审核且时段已结束 → 4。批量 UPDATE，不刷 update_time（对齐 Python） */
@@ -105,6 +110,13 @@ public class BookingService {
             }
             if (equipment.getQuantity() <= 0) {
                 throw new BusinessException(400, "该设备暂无库存，暂不可预约");
+            }
+            // ㉖ 报修联动：有"已受理/维修中"（status 1/2）工单即不可约——不变量，
+            // 不依赖受理弹窗是否勾选停用。待受理（0）不挡：报告≠下线，见 findActiveByEquipment
+            EquipmentRepair openRepair = repairService.findActiveByEquipment(equipment.getId());
+            if (openRepair != null) {
+                throw new BusinessException(400,
+                        RepairService.repairOpenMessage(openRepair) + "，暂不可预约");
             }
             if (!equipment.getLabId().equals(data.labId())) {
                 throw new BusinessException(400, "设备与实验室不匹配，请刷新后重试");
@@ -298,6 +310,16 @@ public class BookingService {
             return Result.success(availability(false, "equip_no_stock",
                     "该设备暂无库存，暂不可预约", 0, null, lab, equipment));
         }
+        // ㉖ 报修联动：已受理/维修中工单挂起时，equipment 为 null（整间）或待受理工单
+        // 都不拦——只有"受理后的工单"改变可用性（报告≠下线，见 findActiveByEquipment）
+        if (equipment != null) {
+            EquipmentRepair openRepair = repairService.findActiveByEquipment(equipment.getId());
+            if (openRepair != null) {
+                return Result.success(availability(false, "repair_open",
+                        RepairService.repairOpenMessage(openRepair) + "，暂不可预约",
+                        null, null, lab, equipment));
+            }
+        }
 
         // 3. 时间合法性（顺序对齐 createBooking；格式错/顺序错是调用方问题，走异常信封）
         if (date.isBefore(LocalDate.now())) {
@@ -405,9 +427,26 @@ public class BookingService {
         return Result.success();
     }
 
-    public Result<PageData<BookingAdminOut>> listAdminBookings(long page, long pageSize, Integer status) {
+    public Result<PageData<BookingAdminOut>> listAdminBookings(long page, long pageSize, Integer status, String date) {
         expireStale();
-        IPage<BookingAdminOut> p = bookingMapper.selectPageAdmin(new Page<>(page, pageSize), status);
+        // ⑳.5 按创建日期筛选（看板"今日新增预约"卡片跳转用）：date 为空不筛；
+        // 非空必须是合法 YYYY-MM-DD，否则 400（比静默忽略更早暴露前端 bug）。
+        // dateEnd = date+1 天的零点，SQL 用 [date, dateEnd) 半开区间——比
+        // DATE(create_time)=date 友好索引，也和 KPI"今日新增"的 create_time 口径一致
+        String dateStart = null;
+        String dateEnd = null;
+        if (date != null && !date.isBlank()) {
+            LocalDate d;
+            try {
+                d = LocalDate.parse(date, DAY);
+            } catch (DateTimeParseException e) {
+                throw new BusinessException(400, "日期格式应为 YYYY-MM-DD");
+            }
+            dateStart = d.format(DAY);
+            dateEnd = d.plusDays(1).format(DAY);
+        }
+        IPage<BookingAdminOut> p = bookingMapper.selectPageAdmin(
+                new Page<>(page, pageSize), status, dateStart, dateEnd);
         p.getRecords().forEach(b -> b.setEquipmentName(
                 b.getEquipmentName() != null ? b.getEquipmentName() : ""));
         return Result.success(new PageData<>(p.getTotal(), p.getRecords()));
@@ -433,6 +472,29 @@ public class BookingService {
         }
         if (booking.getStatus() == 3) {
             throw new BusinessException(400, "该预约已拒绝，无法通过");
+        }
+
+        // ㉖ 审批复查（提交-审核 TOCTOU 窗口）：学生在 T0 提交预约时设备/实验室可用，
+        // 但 T1 可能被停用或受理报修——审核是最后一个闸口，这里再查一遍实时状态，
+        // 防止"坏设备"的预约被通过。整间预约对称地复查实验室
+        if (booking.getEquipmentId() != null) {
+            Equipment eq = equipmentMapper.selectById(booking.getEquipmentId());
+            if (eq == null) {
+                throw new BusinessException(400, "设备不存在或已被删除，无法通过该预约");
+            }
+            if (eq.getStatus() != 1) {
+                throw new BusinessException(400, "设备已停用，无法通过该预约");
+            }
+            EquipmentRepair openRepair = repairService.findActiveByEquipment(eq.getId());
+            if (openRepair != null) {
+                throw new BusinessException(400,
+                        RepairService.repairOpenMessage(openRepair) + "，无法通过该预约");
+            }
+        } else {
+            Lab lab = labMapper.selectById(booking.getLabId());
+            if (lab == null || lab.getStatus() != 1) {
+                throw new BusinessException(400, "实验室已停用，无法通过该预约");
+            }
         }
 
         bookingMapper.update(null, new LambdaUpdateWrapper<Booking>()

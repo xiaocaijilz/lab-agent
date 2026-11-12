@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lab.booking.mapper.EquipmentRepairMapper">
+
+    <!-- 学生"我的报修"分页：JOIN equipment + lab 取名称（equipment_id/lab_id 都是
+         NOT NULL 外键，INNER JOIN 安全）。列表不需要 reporter/assignee 字段
+         （本人已知），查询不出即 null。分页由 PaginationInnerInterceptor 自动拼，
+         不手写 LIMIT（BookingMapper.xml 同款）。 -->
+    <select id="selectPageMy" resultType="com.lab.booking.dto.response.RepairOut">
+        SELECT r.id, r.equipment_id,
+               e.name AS equipment_name,
+               r.lab_id, l.name AS lab_name,
+               r.fault_type, r.description, r.priority, r.status, r.assignee_id,
+               r.create_time, r.update_time
+        FROM equipment_repair r
+        JOIN equipment e ON r.equipment_id = e.id
+        JOIN lab l ON r.lab_id = l.id
+        WHERE r.reporter_id = #{userId}
+        <if test="status != null">
+            AND r.status = #{status}
+        </if>
+        ORDER BY r.create_time DESC, r.id DESC
+    </select>
+
+    <!-- 管理员报修分页：在 selectPageMy 基础上 JOIN user 取报修人姓名/账号、
+         LEFT JOIN user 取负责人姓名（assignee_id 可空，左连接保留行）。
+         筛选：status/priority/lab_id/equipment_id 等值；keyword 匹配报修人
+         姓名/账号/设备名（user 表无学号字段，"按学号筛选"退化为账号）；
+         dateStart/dateEnd = 创建时间半开区间（对齐 booking admin/list 的口径）。 -->
+    <select id="selectPageAdmin" resultType="com.lab.booking.dto.response.RepairOut">
+        SELECT r.id, r.equipment_id,
+               e.name AS equipment_name,
+               r.lab_id, l.name AS lab_name,
+               r.reporter_id, u.name AS reporter_name, u.account AS reporter_account,
+               r.fault_type, r.description, r.priority, r.status,
+               r.assignee_id, au.name AS assignee_name,
+               r.accept_remark, r.reject_reason, r.repair_result,
+               r.accepted_at, r.completed_at, r.create_time, r.update_time
+        FROM equipment_repair r
+        JOIN equipment e ON r.equipment_id = e.id
+        JOIN lab l ON r.lab_id = l.id
+        JOIN `user` u ON r.reporter_id = u.id
+        LEFT JOIN `user` au ON r.assignee_id = au.id
+        <where>
+            <if test="status != null">
+                AND r.status = #{status}
+            </if>
+            <if test="priority != null">
+                AND r.priority = #{priority}
+            </if>
+            <if test="labId != null">
+                AND r.lab_id = #{labId}
+            </if>
+            <if test="equipmentId != null">
+                AND r.equipment_id = #{equipmentId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (u.name LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.account LIKE CONCAT('%', #{keyword}, '%')
+                     OR e.name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="dateStart != null">
+                AND r.create_time &gt;= #{dateStart}
+            </if>
+            <if test="dateEnd != null">
+                AND r.create_time &lt; #{dateEnd}
+            </if>
+        </where>
+        ORDER BY r.create_time DESC, r.id DESC
+    </select>
+</mapper>

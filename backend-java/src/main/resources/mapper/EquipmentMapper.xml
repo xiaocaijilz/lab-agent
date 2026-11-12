@@ -11,7 +11,8 @@
         SELECT e.id, e.lab_id,
                l.name AS lab_name, l.location AS lab_location, l.capacity AS lab_capacity,
                l.open_time AS lab_open_time, l.close_time AS lab_close_time,
-               e.name, e.spec, e.quantity, e.description, e.img, e.status, e.create_time
+               e.name, e.spec, e.quantity, e.description, e.img, e.status,
+               e.disable_reason, e.create_time
         FROM equipment e
         JOIN lab l ON e.lab_id = l.id
         <where>
@@ -36,7 +37,8 @@
         SELECT e.id, e.lab_id,
                l.name AS lab_name, l.location AS lab_location, l.capacity AS lab_capacity,
                l.open_time AS lab_open_time, l.close_time AS lab_close_time,
-               e.name, e.spec, e.quantity, e.description, e.img, e.status, e.create_time
+               e.name, e.spec, e.quantity, e.description, e.img, e.status,
+               e.disable_reason, e.create_time
         FROM equipment e
         JOIN lab l ON e.lab_id = l.id
         ORDER BY e.create_time DESC, e.id DESC

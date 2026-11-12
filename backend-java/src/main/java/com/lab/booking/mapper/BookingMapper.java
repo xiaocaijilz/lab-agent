@@ -25,6 +25,10 @@ public interface BookingMapper extends BaseMapper<Booking> {
     /** 我的预约分页：JOIN lab + LEFT JOIN equipment */
     IPage<BookingOut> selectPageMy(IPage<?> page, @Param("userId") Long userId);
 
-    /** 管理员预约分页：JOIN lab + LEFT JOIN equipment + JOIN user（可选 status 筛选） */
-    IPage<BookingAdminOut> selectPageAdmin(IPage<?> page, @Param("status") Integer status);
+    /** 管理员预约分页：JOIN lab + LEFT JOIN equipment + JOIN user。
+     *  可选筛选：status 状态（0~4）；date/dateEnd = 创建时间半开区间
+     *  [date, dateEnd)（看板"今日新增"卡片跳转的按创建日期筛选） */
+    IPage<BookingAdminOut> selectPageAdmin(IPage<?> page, @Param("status") Integer status,
+                                           @Param("dateStart") String dateStart,
+                                           @Param("dateEnd") String dateEnd);
 }

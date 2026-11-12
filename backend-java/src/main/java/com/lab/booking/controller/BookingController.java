@@ -75,14 +75,16 @@ public class BookingController {
         return bookingService.checkAvailability(labId, equipmentId, date, startTime, endTime, UserContext.get());
     }
 
-    /** 管理员的全部预约列表（可按状态筛选） */
+    /** 管理员的全部预约列表（可按状态筛选 + 按创建日期筛选）。
+     *  date = YYYY-MM-DD（看板"今日新增预约"卡片跳转带今天，格式错误 400） */
     @RequireAdmin
     @GetMapping("/admin/list")
     public Result<PageData<BookingAdminOut>> adminListBookings(
             @RequestParam(value = "page", defaultValue = "1") @Min(1) long page,
             @RequestParam(value = "page_size", defaultValue = "10") @Min(1) @Max(100) long pageSize,
-            @RequestParam(value = "status", required = false) @Min(0) @Max(4) Integer status) {
-        return bookingService.listAdminBookings(page, pageSize, status);
+            @RequestParam(value = "status", required = false) @Min(0) @Max(4) Integer status,
+            @RequestParam(value = "date", required = false) String date) {
+        return bookingService.listAdminBookings(page, pageSize, status, date);
     }
 
     /** 审核通过：待审核（1）→ 已通过（2） */

@@ -39,6 +39,12 @@ public class Equipment {
     /** 状态：0=停用（不可借），1=正常 */
     private Integer status;
 
+    /** ㉕ 停用原因：报修停用=报修单ID（equipment_repair.id）；NULL=人工停用。
+     *  受理勾选停用 → status=0 + disable_reason=报修单ID；完成勾选恢复 →
+     *  按 disable_reason=报修单ID 条件恢复（谁停的谁负责恢复，人工停用
+     *  绝不被报修流程动）。管理员手动改状态时清空（最终裁决）。 */
+    private Long disableReason;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
@@ -107,6 +113,14 @@ public class Equipment {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getDisableReason() {
+        return disableReason;
+    }
+
+    public void setDisableReason(Long disableReason) {
+        this.disableReason = disableReason;
     }
 
     public LocalDateTime getCreateTime() {

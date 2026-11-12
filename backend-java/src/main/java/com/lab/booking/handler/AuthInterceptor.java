@@ -85,6 +85,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new BusinessException(403, "仅管理员可操作");
         }
 
+        // ㉓ 学生专属接口（通知信箱）：管理员没有订阅语义，403 直接划清边界
+        if (hasRequireStudent(handlerMethod) && !"student".equals(user.getRole())) {
+            throw new BusinessException(403, "仅学生可操作");
+        }
+
         // 上面的 401/403 都发生在 set 之前：抛异常时 afterCompletion 不执行，
         // 不会把上一个请求的用户/IP 泄漏给线程池复用的下一个请求
         UserContext.set(user);
@@ -107,5 +112,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
         return handlerMethod.getBeanType().isAnnotationPresent(RequireAdmin.class);
+    }
+
+    /** ㉓ 学生专属接口判定，规则与 hasRequireAdmin 一致（方法级优先、类级兜底） */
+    private boolean hasRequireStudent(HandlerMethod handlerMethod) {
+        RequireStudent onMethod = handlerMethod.getMethodAnnotation(RequireStudent.class);
+        if (onMethod != null) {
+            return true;
+        }
+        return handlerMethod.getBeanType().isAnnotationPresent(RequireStudent.class);
     }
 }

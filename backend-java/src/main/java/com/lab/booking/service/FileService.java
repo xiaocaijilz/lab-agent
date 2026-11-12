@@ -50,6 +50,13 @@ public class FileService {
         //    的名字，绝不会有路径分隔符）。同名文件不互相覆盖，地址也猜不到
         int dot = originalName.lastIndexOf('.');
         String ext = dot > 0 ? originalName.substring(dot).toLowerCase() : "";
+        // ㉕ 扩展名白名单：全站上传只有图片场景（设备图/头像/报修图），
+        // 不允许 .html/.jsp/.svg 之类被当静态文件直接访问（XSS/存储型风险）；
+        // 只信扩展名不信 contentType——后者是客户端自报的。无扩展名一律拒绝
+        if (!ext.equals(".jpg") && !ext.equals(".jpeg") && !ext.equals(".png")
+                && !ext.equals(".webp") && !ext.equals(".gif")) {
+            throw new BusinessException(400, "仅支持 jpg/jpeg/png/webp/gif 图片文件");
+        }
         String storedName = UUID.randomUUID().toString().replace("-", "") + ext;
 
         // 3. 读内容 + 检查大小。50MB 以内一次性读进内存最直观（教程规模）

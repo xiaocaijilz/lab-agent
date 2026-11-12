@@ -4,13 +4,16 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lab.booking.common.BookingLock;
 import com.lab.booking.common.BusinessException;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.request.BookingCreateRequest;
+import com.lab.booking.dto.response.AvailabilityOut;
 import com.lab.booking.dto.response.BookingOut;
 import com.lab.booking.entity.Booking;
 import com.lab.booking.entity.Equipment;
+import com.lab.booking.entity.EquipmentRepair;
 import com.lab.booking.entity.Lab;
 import com.lab.booking.entity.User;
 import com.lab.booking.mapper.BookingMapper;
@@ -69,6 +72,8 @@ class BookingServiceTest {
     private BookingLock bookingLock;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private RepairService repairService;
 
     private BookingService service;
 
@@ -133,12 +138,16 @@ class BookingServiceTest {
         // ——lenient 声明"可选桩"
         lenient().when(labMapper.selectById(1L)).thenReturn(LAB);
         lenient().when(equipmentMapper.selectById(5L)).thenReturn(EQUIP);
+        // 默认无受理后的报修工单（待受理 status=0 对预约侧不可见：报告≠下线）——
+        // 有工单的用例单独覆写此桩
+        lenient().when(repairService.findActiveByEquipment(anyLong())).thenReturn(null);
         // 锁不是被测对象：直接执行临界区，聚焦"锁内逻辑"
         lenient().doAnswer(inv -> {
             ((Runnable) inv.getArgument(3)).run();
             return null;
         }).when(bookingLock).withLocks(anyLong(), anyLong(), anyString(), any(Runnable.class));
-        service = new BookingService(bookingMapper, labMapper, equipmentMapper, bookingLock, notificationService);
+        service = new BookingService(bookingMapper, labMapper, equipmentMapper, bookingLock,
+                notificationService, repairService);
     }
 
     /**
@@ -337,6 +346,141 @@ class BookingServiceTest {
         already.setStatus(2);
         when(bookingMapper.selectById(42L)).thenReturn(already);
         assertBusinessError(() -> service.approveBooking(42L), 400, "该预约已通过，无法通过");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    // ==================== ⑳.5 管理员列表按创建日期筛选（看板"今日新增预约"卡片跳转） ====================
+
+    @Test
+    @DisplayName("⑳.5 日期筛选：date=YYYY-MM-DD 转为 [当天, 次日) 半开区间传给 SQL")
+    void adminListDateFilterConvertsToHalfOpenRange() {
+        when(bookingMapper.selectPageAdmin(any(Page.class), any(), anyString(), anyString()))
+                .thenReturn(new Page<>());
+
+        service.listAdminBookings(1, 10, null, "2026-11-09");
+
+        ArgumentCaptor<String> start = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> end = ArgumentCaptor.forClass(String.class);
+        verify(bookingMapper).selectPageAdmin(any(Page.class), isNull(), start.capture(), end.capture());
+        assertThat(start.getValue()).isEqualTo("2026-11-09");
+        assertThat(end.getValue()).isEqualTo("2026-11-10");
+    }
+
+    @Test
+    @DisplayName("⑳.5 日期筛选：date 为空/空白不筛，传 null 区间（老调用方行为不变）")
+    void adminListDateFilterBlankMeansNoFilter() {
+        // any() 而不是 anyString()：dateStart/dateEnd 在"不筛"时是 null，
+        // Mockito 的 anyString() 不匹配 null，会误报 stubbing mismatch
+        when(bookingMapper.selectPageAdmin(any(Page.class), any(), any(), any()))
+                .thenReturn(new Page<>());
+
+        service.listAdminBookings(1, 10, null, null);
+        service.listAdminBookings(1, 10, null, "  ");
+
+        verify(bookingMapper, times(2)).selectPageAdmin(any(Page.class), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    @DisplayName("⑳.5 日期筛选：非法格式 400（比静默忽略更早暴露前端拼参 bug）")
+    void adminListDateFilterRejectsBadFormat() {
+        assertBusinessError(() -> service.listAdminBookings(1, 10, null, "2026/11/09"),
+                400, "YYYY-MM-DD");
+        verify(bookingMapper, never()).selectPageAdmin(any(), any(), any(), any());
+    }
+
+    // ==================== ㉖ 报修联动：repair_open 不变量 + 审批复查（TOCTOU 窗口） ====================
+
+    /** 维修中（status=2）工单夹具：预约侧不变量由"受理后的工单状态"驱动，与停用勾选无关 */
+    private static EquipmentRepair activeRepair() {
+        EquipmentRepair r = new EquipmentRepair();
+        r.setId(7L);
+        r.setEquipmentId(5L);
+        r.setLabId(1L);
+        r.setStatus(2);
+        return r;
+    }
+
+    /** 设备预约的待审核单（approve 复查用例用：走设备分支） */
+    private static Booking equipmentPendingBooking() {
+        Booking b = pendingBooking();
+        b.setEquipmentId(5L);
+        return b;
+    }
+
+    @Test
+    @DisplayName("㉖ createBooking：已受理/维修中工单挂起 → 400（不依赖停用勾选，工单状态即不变量）")
+    void repairOpenBlocksCreateBooking() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(activeRepair());
+        assertBusinessError(() -> service.createBooking(equipRequest(), USER), 400,
+                "该设备有报修单 #7 正在处理中（状态：维修中），暂不可预约");
+        // 校验在锁临界区之前：没进锁，更没落库
+        verify(bookingLock, never()).withLocks(anyLong(), anyLong(), anyString(), any(Runnable.class));
+    }
+
+    @Test
+    @DisplayName("㉖ checkAvailability：已受理/维修中工单 → rule=repair_open，reason 含工单号与状态")
+    void repairOpenBlocksAvailability() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(activeRepair());
+        Result<AvailabilityOut> r = service.checkAvailability(1L, 5L, DATE, "09:00", "10:00", USER);
+        assertThat(r.code()).isEqualTo(200);
+        assertThat(r.data().available()).isFalse();
+        assertThat(r.data().rule()).isEqualTo("repair_open");
+        assertThat(r.data().reason()).contains("#7", "维修中", "暂不可预约");
+    }
+
+    @Test
+    @DisplayName("㉖ checkAvailability：待受理工单不挡（findActiveByEquipment=null → 正常放行，报告≠下线）")
+    void pendingRepairDoesNotBlockAvailability() {
+        // setUp 的 lenient 桩已返回 null——模拟只有待受理（status=0）工单的场景
+        stubConflictCounts(0, 0, 0, 0);
+        Result<AvailabilityOut> r = service.checkAvailability(1L, 5L, DATE, "09:00", "10:00", USER);
+        assertThat(r.code()).isEqualTo(200);
+        assertThat(r.data().available()).isTrue();
+        assertThat(r.data().rule()).isEqualTo("ok");
+    }
+
+    @Test
+    @DisplayName("㉖ approveBooking 复查：提交后设备被停用（TOCTOU 窗口）→ 400 不落库不推送")
+    void approveBlockedByDisabledEquipment() {
+        when(bookingMapper.selectById(42L)).thenReturn(equipmentPendingBooking());
+        Equipment disabled = buildEquip();
+        disabled.setStatus(0);
+        when(equipmentMapper.selectById(5L)).thenReturn(disabled);
+        assertBusinessError(() -> service.approveBooking(42L), 400, "设备已停用，无法通过该预约");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉖ approveBooking 复查：提交后设备被受理报修 → 400 不落库不推送")
+    void approveBlockedByActiveRepair() {
+        when(bookingMapper.selectById(42L)).thenReturn(equipmentPendingBooking());
+        when(repairService.findActiveByEquipment(5L)).thenReturn(activeRepair());
+        assertBusinessError(() -> service.approveBooking(42L), 400,
+                "该设备有报修单 #7 正在处理中（状态：维修中），无法通过该预约");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉖ approveBooking 复查：提交后设备被删除 → 400 不落库不推送")
+    void approveBlockedByMissingEquipment() {
+        when(bookingMapper.selectById(42L)).thenReturn(equipmentPendingBooking());
+        when(equipmentMapper.selectById(5L)).thenReturn(null);
+        assertBusinessError(() -> service.approveBooking(42L), 400, "设备不存在或已被删除，无法通过该预约");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉖ approveBooking 复查：整间预约的实验室已停用 → 400 不落库不推送（对称时序洞）")
+    void approveBlockedByDisabledLab() {
+        when(bookingMapper.selectById(42L)).thenReturn(pendingBooking()); // equipmentId=null 整间
+        Lab disabled = buildLab();
+        disabled.setStatus(0);
+        when(labMapper.selectById(1L)).thenReturn(disabled);
+        assertBusinessError(() -> service.approveBooking(42L), 400, "实验室已停用，无法通过该预约");
         verify(bookingMapper, never()).update(any(), any());
         verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
     }

@@ -1,23 +1,33 @@
 package com.lab.booking.ws;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.lab.booking.dto.response.UnreadNotificationsOut;
 import com.lab.booking.entity.Booking;
 import com.lab.booking.entity.Equipment;
 import com.lab.booking.entity.Lab;
+import com.lab.booking.entity.Notification;
 import com.lab.booking.mapper.EquipmentMapper;
 import com.lab.booking.mapper.LabMapper;
+import com.lab.booking.mapper.NotificationMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -25,15 +35,18 @@ import static org.mockito.Mockito.when;
 
 /**
  * ⑲ 审核通知组装白盒单测：payload 字段/文案 + 降级（整条链路异常不外抛）。
+ * ㉓ 离线补偿：notification 表持久化字段/已读标记/未读查询。
  *
- * 降级原则是本题的关键验收点：审核的"事实"在 MySQL，WS 只是通知体验层——
- * 名称查询失败、推送异常都只记日志，管理员点"通过"绝不能因为通知挂了报错。
+ * 降级原则是本题的关键验收点：审核的"事实"在 MySQL，通知只是体验层——
+ * 名称查询失败、持久化失败、推送异常都只记日志，管理员点"通过"绝不能报错。
  */
 @ExtendWith(MockitoExtension.class)
 class NotificationServiceTest {
 
     @Mock
     private NotifyWebSocketHandler handler;
+    @Mock
+    private NotificationMapper notificationMapper;
     @Mock
     private LabMapper labMapper;
     @Mock
@@ -62,10 +75,30 @@ class NotificationServiceTest {
         return lab;
     }
 
+    private static Notification row(long id, String title, String message, int readFlag) {
+        Notification n = new Notification();
+        n.setId(id);
+        n.setUserId(7L);
+        n.setType("booking_review");
+        n.setBookingId(42L);
+        n.setTitle(title);
+        n.setMessage(message);
+        n.setReadFlag(readFlag);
+        n.setCreateTime(LocalDateTime.of(2026, 11, 10, 10, 0));
+        return n;
+    }
+
     @BeforeEach
     void setUp() {
-        service = new NotificationService(handler, labMapper, equipmentMapper);
+        // 单测没有 Spring 上下文，MyBatis-Plus 的 TableInfo/lambda 列名缓存没人初始化；
+        // LambdaUpdateWrapper.set() 会急切解析列名（3.5.9+），这里手动注册一次
+        // Notification 的表信息，否则 markAllRead 抛 "can not find lambda cache"。
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), Notification.class);
+        service = new NotificationService(handler, notificationMapper, labMapper, equipmentMapper);
     }
+
+    // ==================== ⑲ 推送链路（原有验收点回归） ====================
 
     @Test
     @DisplayName("通过通知：payload 含 type/booking_id/status=2 与实验室文案")
@@ -131,5 +164,89 @@ class NotificationServiceTest {
         when(handler.pushToUser(eq(7L), anyMap())).thenThrow(new RuntimeException("ws 挂了"));
         assertThatCode(() -> service.notifyReviewResult(booking(), 2))
                 .doesNotThrowAnyException();
+    }
+
+    // ==================== ㉓ 离线补偿（持久化 + 未读查询 + 已读标记） ====================
+
+    @Test
+    @DisplayName("持久化：审核结果 INSERT notification 行（read_flag=0、文案与 WS 一致）")
+    void persistRowOnApprove() {
+        when(labMapper.selectById(1L)).thenReturn(lab());
+        service.notifyReviewResult(booking(), 2);
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper).insert(captor.capture());
+        Notification row = captor.getValue();
+        assertThat(row.getUserId()).isEqualTo(7L);
+        assertThat(row.getBookingId()).isEqualTo(42L);
+        assertThat(row.getType()).isEqualTo("booking_review");
+        assertThat(row.getTitle()).isEqualTo("预约审核通过");
+        assertThat(row.getMessage()).contains("已通过", "测试实验室");
+        assertThat(row.getReadFlag()).isZero();
+    }
+
+    @Test
+    @DisplayName("持久化：拒绝时标题为预约审核未通过")
+    void persistRejectTitle() {
+        when(labMapper.selectById(1L)).thenReturn(lab());
+        service.notifyReviewResult(booking(), 3);
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTitle()).isEqualTo("预约审核未通过");
+    }
+
+    @Test
+    @DisplayName("降级：持久化失败 → 记日志不外抛，WS 推送照常（两通道互相隔离）")
+    void persistExceptionDoesNotBlockPush() {
+        when(labMapper.selectById(1L)).thenReturn(lab());
+        when(notificationMapper.insert(any(Notification.class)))
+                .thenThrow(new RuntimeException("db 挂了"));
+        assertThatCode(() -> service.notifyReviewResult(booking(), 2))
+                .doesNotThrowAnyException();
+        verify(handler).pushToUser(eq(7L), anyMap());
+    }
+
+    @Test
+    @DisplayName("降级：持久化失败且推送也失败 → 仍然不外抛（审核结果不受任何影响）")
+    void bothChannelsDownStillNoThrow() {
+        when(labMapper.selectById(1L)).thenReturn(lab());
+        when(notificationMapper.insert(any(Notification.class)))
+                .thenThrow(new RuntimeException("db 挂了"));
+        when(handler.pushToUser(eq(7L), anyMap())).thenThrow(new RuntimeException("ws 挂了"));
+        assertThatCode(() -> service.notifyReviewResult(booking(), 2))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("未读查询：count=全量未读数，items=最新5条倒序")
+    void unreadForCountAndLatest() {
+        when(notificationMapper.selectCount(any(Wrapper.class))).thenReturn(7L);
+        when(notificationMapper.selectList(any(Wrapper.class))).thenReturn(List.of(
+                row(103L, "预约审核通过", "最新", 0),
+                row(102L, "预约审核未通过", "次新", 0),
+                row(101L, "预约审核通过", "更早", 0)));
+        UnreadNotificationsOut out = service.unreadFor(7L);
+        assertThat(out.count()).isEqualTo(7);
+        assertThat(out.items()).hasSize(3);
+        assertThat(out.items().get(0)).isEqualTo(
+                new com.lab.booking.dto.response.NoticeItem(
+                        103L, "booking_review", 42L, null, "预约审核通过", "最新",
+                        LocalDateTime.of(2026, 11, 10, 10, 0)));
+    }
+
+    @Test
+    @DisplayName("未读查询：没有未读 → count=0、items 空列表（不是 null）")
+    void unreadForEmpty() {
+        when(notificationMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        when(notificationMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        UnreadNotificationsOut out = service.unreadFor(7L);
+        assertThat(out.count()).isZero();
+        assertThat(out.items()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("标记已读：调用 update(null, wrapper)（部分更新，null 实体合法）")
+    void markAllReadCallsUpdateWithNullEntity() {
+        service.markAllRead(7L);
+        verify(notificationMapper).update(eq(null), any(Wrapper.class));
     }
 }

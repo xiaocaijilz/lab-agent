@@ -61,6 +61,21 @@ const router = createRouter({
           meta: { requiresAdmin: true },
           component: () => import('@/views/bookingadmin.vue')
         },
+        // ㉕ 设备报修管理：管理员专属（学生端入口是"我的报修"）。
+        // 菜单对学生隐藏 + 这里拦直接输 URL 的；后端管理接口 @RequireAdmin 兜底
+        {
+          path: '/manager/repairadmin',
+          name: 'RepairAdmin',
+          meta: { requiresAdmin: true },
+          component: () => import('@/views/repairadmin.vue')
+        },
+        // ㉕ 报修处理详情：管理员专属；:id 是报修单 id，详情页自己拉数据
+        {
+          path: '/manager/repairdetail/:id',
+          name: 'RepairDetail',
+          meta: { requiresAdmin: true },
+          component: () => import('@/views/repairdetail.vue')
+        },
         {
           path: '/manager/lablist',
           name: 'LabList',
@@ -81,6 +96,22 @@ const router = createRouter({
           // 我的预约：登录即可访问（学生查看/取消自己的预约），
           // 不需要 requiresAdmin——后端按 token 里的人过滤数据，天然安全
           component: () => import('@/views/mybooking.vue')
+        },
+        // ㉕ 我的报修：学生专属（后端三个接口都是 @RequireStudent，管理员调 403），
+        // meta.studentOnly 由全局守卫拦下管理员（与 AI 助手同款体验层拦截），
+        // 后端 @RequireStudent 还有 403 兜底
+        {
+          path: '/manager/myrepair',
+          name: 'MyRepair',
+          meta: { studentOnly: true },
+          component: () => import('@/views/myrepair.vue')
+        },
+        // ㉕ 我的报修详情：同上学生专属；:id 是报修单 id，后端按 token 校验归属
+        {
+          path: '/manager/myrepair/:id',
+          name: 'MyRepairDetail',
+          meta: { studentOnly: true },
+          component: () => import('@/views/myrepairdetail.vue')
         },
         {
           path: '/manager/user',

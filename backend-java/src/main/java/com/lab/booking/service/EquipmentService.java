@@ -149,6 +149,10 @@ public class EquipmentService {
         }
         if (data.status() != null) {
             uw.set(Equipment::getStatus, data.status());
+            // ㉕ 管理员手动改状态 = 最终裁决：清掉报修停用标记。
+            // 后果：对应报修单完成时 restoreFromRepair 条件不再命中（0 行），
+            // 只给提示不报错——设备从此由管理员接管，不会被报修流程自动动。
+            uw.set(Equipment::getDisableReason, null);
         }
         // description / img："传了字段就以传的值为准"，空串 = 清空（写回 null）
         if (data.description() != null) {
@@ -185,6 +189,43 @@ public class EquipmentService {
         return Result.success();
     }
 
+    /**
+     * ㉕ 报修受理联动：把设备置停用（status=0），停用原因=报修单ID。
+     * 只在设备当前可用（status=1）时执行——设备本就被人工停着时不覆盖
+     * disable_reason（谁停的谁负责恢复）。返回 false=未执行（调用方给提示）。
+     */
+    public boolean disableForRepair(Long equipmentId, Long repairId) {
+        int affected = equipmentMapper.update(null, new LambdaUpdateWrapper<Equipment>()
+                .eq(Equipment::getId, equipmentId)
+                .eq(Equipment::getStatus, 1)
+                .set(Equipment::getStatus, 0)
+                .set(Equipment::getDisableReason, repairId)
+                .set(Equipment::getUpdateTime, LocalDateTime.now()));
+        if (affected > 0) {
+            appCache.invalidate(CacheKeys.EQUIP_ALL);
+        }
+        return affected > 0;
+    }
+
+    /**
+     * ㉕ 报修完成联动：按 disable_reason=报修单ID 条件恢复设备（status=1）。
+     * 只有"因本单停用"才恢复——人工停用（disable_reason 为 NULL 或其他单）
+     * 条件不命中（0 行），设备状态绝不被报修流程误动。返回 false=未恢复。
+     */
+    public boolean restoreFromRepair(Long equipmentId, Long repairId) {
+        int affected = equipmentMapper.update(null, new LambdaUpdateWrapper<Equipment>()
+                .eq(Equipment::getId, equipmentId)
+                .eq(Equipment::getStatus, 0)
+                .eq(Equipment::getDisableReason, repairId)
+                .set(Equipment::getStatus, 1)
+                .set(Equipment::getDisableReason, null)
+                .set(Equipment::getUpdateTime, LocalDateTime.now()));
+        if (affected > 0) {
+            appCache.invalidate(CacheKeys.EQUIP_ALL);
+        }
+        return affected > 0;
+    }
+
     static EquipmentOut toOut(Equipment equip, Lab lab) {
         // lab 传 null 时填空值——防御性兜底（lab_id 是外键且刚校验过存在，正常不可能为 None）
         return new EquipmentOut(
@@ -195,6 +236,7 @@ public class EquipmentService {
                 lab != null ? lab.getOpenTime() : "",
                 lab != null ? lab.getCloseTime() : "",
                 equip.getName(), equip.getSpec(), equip.getQuantity(),
-                equip.getDescription(), equip.getImg(), equip.getStatus(), equip.getCreateTime());
+                equip.getDescription(), equip.getImg(), equip.getStatus(),
+                equip.getDisableReason(), equip.getCreateTime());
     }
 }

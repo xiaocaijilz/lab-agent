@@ -36,6 +36,10 @@ public class FileEntity {
     /** 上传者用户 ID（外键 → user.id） */
     private Long uploaderId;
 
+    /** ㉕ 归属报修单 ID（equipment_repair.id）：报修图片挂单用；其他上传恒 NULL。
+     *  少一张桥接表——一个文件只属于一个业务对象（设备图走 equipment.img 列）。 */
+    private Long repairId;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
@@ -96,6 +100,14 @@ public class FileEntity {
 
     public void setUploaderId(Long uploaderId) {
         this.uploaderId = uploaderId;
+    }
+
+    public Long getRepairId() {
+        return repairId;
+    }
+
+    public void setRepairId(Long repairId) {
+        this.repairId = repairId;
     }
 
     public LocalDateTime getCreateTime() {

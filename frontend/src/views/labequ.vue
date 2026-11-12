@@ -85,8 +85,10 @@
       <!-- 说明：超长时单行省略 + 鼠标悬停气泡看全文 -->
       <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
       <!-- 操作：预约这台设备（ReserveDialog 的 type=equ 模式）。
-           停用设备、无库存（quantity=0）禁用按钮，后端还会再校验一次兜底 -->
-      <el-table-column label="操作" width="90" align="center">
+           停用设备、无库存（quantity=0）禁用预约按钮，后端还会再校验一次兜底。
+           ㉕ 报修：任何状态的设备都可报修（设备坏了/疑似坏了都能报，
+           后端一设备一未结束工单约束），弹窗走下方报修表单 -->
+      <el-table-column label="操作" width="150" align="center">
         <template #default="{ row }">
           <el-button
             type="primary"
@@ -96,6 +98,9 @@
             @click="openBookingDialog(row)"
           >
             预约
+          </el-button>
+          <el-button type="warning" link :icon="Tools" @click="openRepairDialog(row)">
+            报修
           </el-button>
         </template>
       </el-table-column>
@@ -118,17 +123,114 @@
     <!-- 预约设备弹窗：复用公共组件 ReserveDialog（实验室卡片预约也是同一个）。
          本页只负责把表格行里的设备信息和 lab_* 字段组装成 target 塞给它 -->
     <ReserveDialog v-model:visible="bookingDialogVisible" :target="bookingTarget" />
+
+    <!-- ㉕ 报修设备弹窗：故障类型预设中文值下拉 + 描述 + 优先级 + 图片（最多 3 张）。
+         图片"选完立刻上传"（equ.vue 同款写法），提交报修时才把 file_ids 挂到
+         报修单上（后端只挂"本人上传且未挂过单"的图）。同设备已有未结束报修单
+         时后端 400 带工单号，拦截器弹提示 -->
+    <el-dialog
+      :model-value="repairDialogVisible"
+      title="报修设备"
+      width="560px"
+      :close-on-click-modal="false"
+      @update:model-value="repairDialogVisible = $event"
+      @open="onRepairOpen"
+    >
+      <el-form ref="repairFormRef" :model="repairForm" :rules="repairRules" label-width="90px">
+        <el-form-item label="报修设备">
+          <span style="color: #303133">
+            {{ repairTarget.name }}（{{ repairTarget.labName }}）
+          </span>
+        </el-form-item>
+        <el-form-item label="故障类型" prop="faultType">
+          <el-select v-model="repairForm.faultType" placeholder="请选择故障类型" style="width: 100%">
+            <el-option
+              v-for="t in FAULT_TYPES"
+              :key="t"
+              :label="t"
+              :value="t"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="故障描述" prop="description">
+          <el-input
+            v-model="repairForm.description"
+            type="textarea"
+            :rows="4"
+            maxlength="1000"
+            show-word-limit
+            placeholder="请描述故障现象（5-1000 字）：什么操作下出现、报错信息、发生时间等"
+          />
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-radio-group v-model="repairForm.priority">
+            <el-radio :value="0">普通</el-radio>
+            <el-radio :value="1">紧急</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <!-- 图片：picture-card 卡片式上传（最多 3 张，选完立刻上传拿 file id）。
+             后端 FileService 只收 jpg/jpeg/png/webp/gif -->
+        <el-form-item label="故障图片">
+          <div v-loading="imgUploading" style="display: flex; align-items: center">
+            <el-upload
+              :show-file-list="false"
+              list-type="picture-card"
+              accept="image/*"
+              :http-request="handleRepairImgUpload"
+            >
+              <el-icon><Plus /></el-icon>
+            </el-upload>
+            <span style="font-size: 12px; color: #909399; margin-left: 12px">
+              选图即传，最多 3 张（当前 {{ repairImages.length }} 张）
+            </span>
+          </div>
+        </el-form-item>
+        <!-- 已传图片缩略图列表：可预览、可移除 -->
+        <div v-if="repairImages.length" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px">
+          <div v-for="img in repairImages" :key="img.id" style="position: relative">
+            <el-image
+              :src="img.url"
+              :preview-src-list="[img.url]"
+              fit="cover"
+              preview-teleported
+              style="width: 64px; height: 64px; border-radius: 4px"
+            />
+            <el-icon
+              style="
+                position: absolute;
+                top: -6px;
+                right: -6px;
+                font-size: 18px;
+                color: #f56c6c;
+                cursor: pointer;
+                background: #fff;
+                border-radius: 50%;
+              "
+              @click="removeRepairImage(img)"
+            >
+              <CircleCloseFilled />
+            </el-icon>
+          </div>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="repairDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="handleRepairSubmit">提交报修</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
-import { ArrowLeft, Calendar, Picture } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { onMounted, reactive, ref } from 'vue'
+import { ArrowLeft, Calendar, CircleCloseFilled, Picture, Plus, Tools } from '@element-plus/icons-vue'
+import { ElLoading, ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import ReserveDialog from '@/components/ReserveDialog.vue'
 import { getEquipmentList } from '@/api/equipment'
 import { getStudentLabById } from '@/api/lab'
+import { submitRepair } from '@/api/repair'
+import { uploadFile } from '@/api/file'
 
 const route = useRoute()
 const router = useRouter()
@@ -169,6 +271,102 @@ function openBookingDialog(row) {
     closeTime: row.lab_close_time
   }
   bookingDialogVisible.value = true
+}
+
+// ==================== ㉕ 报修设备弹窗 ====================
+
+// 故障类型预设中文值（和后端 RepairCreateRequest 注释一致：服务端只做长度
+// 校验不做枚举白名单，新类型加进这里即可，后端不用跟着发版）
+const FAULT_TYPES = ['无法启动', '功能异常', '硬件损坏', '网络连接异常', '配件缺失', '其他']
+
+const repairDialogVisible = ref(false)
+const repairTarget = ref({})
+const repairFormRef = ref()
+const repairForm = reactive({ faultType: '', description: '', priority: 0 })
+// 已上传图片（选图即传，这里只记 id + url 用于缩略图/提交）
+const repairImages = ref([])
+const imgUploading = ref(false)
+
+const repairRules = {
+  faultType: [{ required: true, message: '请选择故障类型', trigger: 'change' }],
+  description: [
+    { required: true, message: '请填写故障描述', trigger: 'blur' },
+    { min: 5, max: 1000, message: '故障描述需 5-1000 字', trigger: 'blur' }
+  ]
+}
+
+/** 打开报修弹窗：行里已有设备名和 lab_* 字段，直接组装（同 openBookingDialog） */
+function openRepairDialog(row) {
+  repairTarget.value = {
+    id: row.id,
+    name: row.name,
+    labName: row.lab_name
+  }
+  repairDialogVisible.value = true
+}
+
+/** 弹窗打开时重置表单和图片（@open 触发时内容已渲染，repairFormRef 可用） */
+function onRepairOpen() {
+  repairForm.faultType = ''
+  repairForm.description = ''
+  repairForm.priority = 0
+  repairImages.value = []
+  repairFormRef.value?.clearValidate()
+}
+
+/** 选图即传（equ.vue 的 handleImgUpload 同款）：成功记下 id/url 进缩略图列表。
+ *  超过 3 张由 el-upload 的 on-exceed 拦住（在下面 handleRepairSubmit 前体验层提示） */
+async function handleRepairImgUpload(options) {
+  if (repairImages.value.length >= 3) {
+    ElMessage.warning('最多上传 3 张图片')
+    return
+  }
+  imgUploading.value = true
+  try {
+    const res = await uploadFile(options.file)
+    repairImages.value.push({ id: res.data.id, url: res.data.url })
+  } catch {
+    // 上传失败（非图片扩展名等）：响应拦截器已经弹过具体提示
+  } finally {
+    imgUploading.value = false
+  }
+}
+
+/** 移除已传图片（文件记录留在 file 表，与 equ.vue 的取舍一致，留给文件管理回收） */
+function removeRepairImage(img) {
+  repairImages.value = repairImages.value.filter((i) => i.id !== img.id)
+}
+
+/** 提交报修：校验 → file_ids 只传 id 列表 → 调后端。
+ *  同设备已有未结束报修单时后端 400 带工单号，拦截器弹提示 */
+async function handleRepairSubmit() {
+  try {
+    await repairFormRef.value.validate()
+  } catch {
+    return
+  }
+
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在提交报修...',
+    background: 'rgba(255, 255, 255, 0.7)'
+  })
+
+  try {
+    await submitRepair({
+      equipment_id: repairTarget.value.id,
+      fault_type: repairForm.faultType,
+      description: repairForm.description,
+      priority: repairForm.priority,
+      file_ids: repairImages.value.length ? repairImages.value.map((i) => i.id) : null
+    })
+    ElMessage.success('报修已提交，请到「我的报修」查看处理进度')
+    repairDialogVisible.value = false
+  } catch {
+    // 失败（重复报修 400 带工单号等）：响应拦截器已经弹过具体提示
+  } finally {
+    loading.close()
+  }
 }
 
 /** 返回实验室列表页 */

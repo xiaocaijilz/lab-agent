@@ -34,6 +34,12 @@
             <if test="status != null">
                 AND b.status = #{status}
             </if>
+            <if test="dateStart != null">
+                AND b.create_time &gt;= #{dateStart}
+            </if>
+            <if test="dateEnd != null">
+                AND b.create_time &lt; #{dateEnd}
+            </if>
         </where>
         ORDER BY b.create_time DESC, b.id DESC
     </select>
