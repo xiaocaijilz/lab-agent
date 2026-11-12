@@ -161,3 +161,19 @@ function clearTimers() {
     retryTimer = null
   }
 }
+
+// ==================== ㉓ bfcache 僵尸连接治理 ====================
+// 整页导航（goto/关标签页/F5）时，Chromium 可能把旧页面放进 bfcache 冻结，
+// 旧页面的 WS 连接不会立刻被浏览器关闭——服务端 userId→Session 映射里会
+// 留下一个"僵尸连接"：它还能收到推送（TCP 正常送达），只是页面冻着看不到，
+// 要等服务端 70s 空闲回收才消失。实测：QA 场景里学生"离开后台"后审核，
+// 推送仍报"送达 1 条连接"（就是这条僵尸）。
+// 治理：pagehide 主动断开（正常注销路径的 disconnectWs 之后走到这里是幂等）；
+// bfcache 恢复（pageshow persisted=true）时重连——登录态还在就续上，
+// 不在（已退出/已过期）就保持断开。SPA 内部路由切换不触发 pagehide，无干扰。
+window.addEventListener('pagehide', () => disconnectWs())
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && onMessage && !closedByUser && getToken()) {
+    connectWs(onMessage)
+  }
+})

@@ -34,6 +34,14 @@ export default async function run(page, ui) {
 
   // ============ 学生登录 → 我的预约 → 等 WS 建连 ============
   await login('stu1018', 'Vtest123456')
+  // 未读基线（相对断言）：stu1018 可能带着历史未读行（其他 QA/真实使用
+  // 留下的），徽标期望值一律相对基线算，脚本才能反复跑
+  const baseline = await page.evaluate(async () => {
+    const res = await fetch('/api/notifications/unread', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }
+    }).then(r => r.json().catch(() => null))
+    return res?.data?.count ?? 0
+  })
   await page.goto('http://localhost:5173/manager/mybooking')
   // WS 建连断言：ws.js onopen 写 documentElement 的 data-ws 属性（状态桥）
   await page.waitForFunction(
@@ -41,6 +49,14 @@ export default async function run(page, ui) {
     { timeout: 10000 }
   )
   checks.学生登录即连WS = true
+  // 基线>0 时 Layout 的 fetchUnread 会在登录时弹"最新一条未读"提醒——把它
+  // 关掉再审核，后面 waitForFunction 等的才是审核当场的新弹窗，不会被登录弹窗顶替
+  if (baseline > 0) {
+    await page.waitForTimeout(1500)
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.el-notification__closeBtn')].forEach(b => b.click())
+    )
+  }
 
   // ============ 学生提交预约 + 管理员审核通过（接口驱动） ============
   const approved = await page.evaluate(async () => {
@@ -89,12 +105,13 @@ export default async function run(page, ui) {
     return n ? n.innerText.replace(/\n/g, ' | ') : ''
   })
   checks.通过通知弹窗含文案 = notifText.includes('已通过审核')
-  // 菜单徽标 = 1（系统首页 + 我的预约都挂 el-badge）
-  const badge1 = await page.evaluate(() => {
-    const b = [...document.querySelectorAll('.el-badge__content')].map(x => x.innerText.trim())
-    return b.length === 2 && b.every(t => t === '1')
-  })
-  checks.双菜单徽标显示1 = badge1
+  // 菜单徽标 = 基线+1（㉔ 起三个入口都挂 .menu-unread 胶囊：
+  // 系统首页 + 我的预约 + 我的报修）
+  const badge1 = await page.evaluate((expected) => {
+    const b = [...document.querySelectorAll('.menu-unread')].map(x => x.innerText.trim())
+    return b.length === 3 && b.every(t => t === String(expected))
+  }, baseline + 1)
+  checks.三菜单徽标为基线加1 = badge1
   // 我的预约列表自动刷新：该行状态当场变已通过（watch last → loadList）。
   // 用 waitForFunction 轮询——通知弹窗和列表刷新几乎同时发生，刷新是异步
   // 网络请求，一次 evaluate 会踩竞态
@@ -137,10 +154,10 @@ export default async function run(page, ui) {
     () => [...document.querySelectorAll('.el-notification')].some(n => n.innerText.includes('预约审核未通过')),
     { timeout: 15000 }
   )
-  const badge2 = await page.evaluate(() =>
-    [...document.querySelectorAll('.el-badge__content')].map(x => x.innerText.trim()).every(t => t === '2')
-  )
-  checks.徽标累计为2 = badge2
+  const badge2 = await page.evaluate((expected) =>
+    [...document.querySelectorAll('.menu-unread')].map(x => x.innerText.trim()).every(t => t === String(expected))
+  , baseline + 2)
+  checks.徽标累计为基线加2 = badge2
   checks.拒绝行自动变已拒绝 = await page
     .waitForFunction(
       () => {
@@ -159,7 +176,7 @@ export default async function run(page, ui) {
   await page.locator('.el-menu-item', { hasText: '系统首页' }).click()
   await page.waitForTimeout(800)
   const badgeCleared = await page.evaluate(() => {
-    const contents = [...document.querySelectorAll('.el-badge__content')].filter(x => x.offsetParent !== null)
+    const contents = [...document.querySelectorAll('.menu-unread')].filter(x => x.offsetParent !== null)
     return contents.length === 0
   })
   checks.点菜单回首页徽标清零 = badgeCleared
