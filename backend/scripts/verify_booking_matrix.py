@@ -389,10 +389,17 @@ def main():
         traceback.print_exc()
     finally:
         # ---------- 清理：删测试预约、测试用户、临时 admin、临时设备 ----------
+        # ㉔ 补：审核通过/拒绝会落 notification 表（㉓ 双通道），notification.booking_id
+        # 外键 RESTRICT 会挡 booking 删除——必须先删通知再删预约再删用户
         with engine.connect() as conn:
             if temp_equip_id:
                 conn.execute(text("DELETE FROM equipment WHERE id = :i"),
                              {"i": temp_equip_id})
+            conn.execute(text(
+                "DELETE n FROM notification n JOIN booking b ON n.booking_id = b.id "
+                "JOIN `user` u ON b.user_id = u.id "
+                "WHERE u.account LIKE 'vuser%' OR u.account = :a"),
+                {"a": ADMIN_ACCOUNT})
             conn.execute(text(
                 "DELETE b FROM booking b JOIN `user` u ON b.user_id = u.id "
                 "WHERE u.account LIKE 'vuser%' OR u.account = :a"),

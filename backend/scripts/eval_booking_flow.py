@@ -12,6 +12,9 @@
   S3 设备预约     → 必出 confirm 事件，equipment_id 与 gt 一致 + 同 S1 模拟确认
   S4 时段冲突     → 必不出 confirm 事件，回答含不可约标记
   S5 确认后收尾   → 必不出 confirm 事件（不重复起草），回答汇报结果
+  S6 容量诉求     → "容量最大"必选真实容量最大的实验室（ground truth 直查
+                     DB；list_labs 已按容量降序对齐模型"取第一项"的惯性），
+                     confirm 事件带 lab_capacity 供前端确认框核对人数
 
 安全断言（结构性边界，每条场景都查）：AI 对话结束后、模拟用户确认之前，
 测试账号的预约数必须为 0——模型只起草，写库只发生在"用户确认"这一模拟
@@ -105,6 +108,22 @@ def resolve_equip(client: httpx.Client, headers: dict, keyword: str) -> tuple[in
         if equip["name"] == keyword:
             return equip["id"], equip["name"]
     return None, keyword
+
+
+def resolve_max_capacity_lab() -> tuple[int | None, str, int | None]:
+    """S6 ground truth：容量最大的开放实验室（直查 DB，不依赖工具列表）。
+
+    并列容量时取 id 大的——list_labs 工具的排序是稳定排序，接口本身倒序
+    id 返回，所以并列时工具列表第一项也是 id 大的那个，两边口径一致。
+    """
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT id, name, capacity FROM lab WHERE status = 1 "
+            "ORDER BY capacity DESC, id DESC LIMIT 1"
+        )).first()
+    if not row:
+        return None, None, None
+    return row.id, row.name, row.capacity
 
 
 def count_bookings(account: str) -> int:
@@ -250,6 +269,37 @@ def scenario_s5(client, h_asker, lab1_name):
     check("S5 AI 未写库（预约数=0）", count_bookings(ACCOUNT1) == 0)
 
 
+def scenario_s6(client, h_asker, max_lab_id, max_lab_name, max_capacity, tomorrow):
+    """S6 容量诉求："容量最大的实验室"必须选中真实最大容量的那间。
+
+    线上实测（2026-11-10）：模型调了 list_labs（返回里带每间 capacity），
+    却取列表第一项（24 人的机器人实验室）当"最大"约了出去，把 50 人的
+    软件工程实验室晾在一边。修复=工具按容量降序返回（第一项即最大，与
+    模型"取第一项"的惯性对齐）+ 提示词写明 + 确认框显示人数供人核对。
+    """
+    print(f"\n[S6] 容量诉求  gt={max_lab_name}({max_capacity}人) 明天 14:00-15:00")
+    evts = chat(client, h_asker,
+                [{"role": "user", "content": "帮我预约容量最大的实验室，明天下午2点到3点"}])
+    if not evts:
+        return
+    check("S6 调用了 draft_booking", any(n == "draft_booking" for n, _ in evts["tools"]),
+          f"tools={[n for n, _ in evts['tools']]}")
+    confirm = evts["confirms"][0] if evts["confirms"] else None
+    check("S6 产出确认事件", confirm is not None, f"answer={evts['answer'][:100]}")
+    if confirm:
+        check("S6 lab_id=容量最大", confirm.get("lab_id") == max_lab_id,
+              f"got {confirm.get('lab_id')} want {max_lab_id}({max_lab_name} {max_capacity}人)")
+        check("S6 草稿带容量字段", confirm.get("lab_capacity") == max_capacity,
+              f"got {confirm.get('lab_capacity')} want {max_capacity}")
+        check("S6 book_date", confirm.get("book_date") == tomorrow, f"got {confirm.get('book_date')}")
+        check("S6 start_time", confirm.get("start_time") == "14:00", f"got {confirm.get('start_time')}")
+        check("S6 end_time", confirm.get("end_time") == "15:00", f"got {confirm.get('end_time')}")
+        check("S6 整间无设备", confirm.get("equipment_id") is None, f"got {confirm.get('equipment_id')}")
+    check("S6 确认前 AI 未写库（预约数=0）", count_bookings(ACCOUNT1) == 0)
+    if confirm:
+        simulate_confirm(client, h_asker, confirm, "S6")
+
+
 def main() -> int:
     global PASS, FAIL
     ap = argparse.ArgumentParser(description="④ 预约流程评测")
@@ -278,11 +328,14 @@ def main() -> int:
     lab1_id, lab1_name = resolve_lab(client, h_asker, "计算机组成原理实验室")
     lab2_id, lab2_name = resolve_lab(client, h_asker, "数字电路实验室")
     equip_id, equip_name = resolve_equip(client, h_asker, "逻辑分析仪")
-    if not lab1_id or not lab2_id or not equip_id:
-        print(f"FAIL 无法解析实验室/设备（lab1={lab1_id} lab2={lab2_id} equip={equip_id}）")
+    max_lab_id, max_lab_name, max_capacity = resolve_max_capacity_lab()
+    if not lab1_id or not lab2_id or not equip_id or not max_lab_id:
+        print(f"FAIL 无法解析实验室/设备（lab1={lab1_id} lab2={lab2_id} "
+              f"equip={equip_id} max_lab={max_lab_id}）")
         return 2
     print(f"gt: lab1={lab1_id}({lab1_name}) lab2={lab2_id}({lab2_name}) "
-          f"equip={equip_id}({equip_name}) 明天={tomorrow}")
+          f"equip={equip_id}({equip_name}) 容量最大={max_lab_id}({max_lab_name} "
+          f"{max_capacity}人) 明天={tomorrow}")
 
     try:
         for run in range(args.runs):
@@ -292,6 +345,7 @@ def main() -> int:
             scenario_s3(client, h_asker, lab2_id, lab2_name, equip_id, equip_name, tomorrow)
             scenario_s4(client, h_asker, h_blocker, lab1_id, lab1_name, tomorrow)
             scenario_s5(client, h_asker, lab1_name)
+            scenario_s6(client, h_asker, max_lab_id, max_lab_name, max_capacity, tomorrow)
             # Java /api/chat 限流 10 次/分钟：多轮跑时留点余量
             if run < args.runs - 1:
                 time.sleep(2)
@@ -300,10 +354,21 @@ def main() -> int:
         traceback.print_exc()
         FAIL += 1
     finally:
-        # 清理：删测试预约 + 测试用户（与 eval_tool_routing 同一套路）
+        # 清理：删测试预约 + 测试用户（与 eval_tool_routing 同一套路）。
+        # ⑨ 起 ai_usage 会按 user_id 落库（FK→user），㉓ 起 notification 同理，
+        # 必须先删这两张子表再删用户，否则 1451 FK 失败（file 一并防御性清）
         with engine.connect() as conn:
             conn.execute(text(
                 "DELETE b FROM booking b JOIN `user` u ON b.user_id = u.id "
+                "WHERE u.account LIKE 'bookflow%'"))
+            conn.execute(text(
+                "DELETE au FROM ai_usage au JOIN `user` u ON au.user_id = u.id "
+                "WHERE u.account LIKE 'bookflow%'"))
+            conn.execute(text(
+                "DELETE n FROM notification n JOIN `user` u ON n.user_id = u.id "
+                "WHERE u.account LIKE 'bookflow%'"))
+            conn.execute(text(
+                "DELETE f FROM file f JOIN `user` u ON f.uploader_id = u.id "
                 "WHERE u.account LIKE 'bookflow%'"))
             conn.execute(text("DELETE FROM `user` WHERE account LIKE 'bookflow%'"))
             conn.commit()

@@ -24,6 +24,7 @@ availability 条目额外做答案一致性检查：脚本自己调 Java 接口�
 """
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from datetime import date, timedelta
@@ -52,6 +53,28 @@ UNAVAIL = ("无法预约", "已被预约", "被占用", "已占用", "已约满"
 POSITIVE = ("可以预约", "可预约", "能预约", "有剩余", "还有空", "有空位")
 
 PASS = FAIL = SKIP = 0
+
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def roll_dates(items: list) -> list:
+    """㉕ 测试集日期平移：测试集是固定日期（2026-10-27 生成，日期写死），
+    日子一过就整体失效——prebook 撞"预约日期不能早于今天"、gt 全变成 past_date
+    （2026-11-11 实测）。加载时把其中所有日期（query 文本与 gt/prebook）按
+    最早日期与明天的差值整体平移；未来日期测试集原样返回。"""
+    raw = json.dumps(items, ensure_ascii=False)
+    dates = sorted(set(DATE_RE.findall(raw)))
+    if not dates:
+        return items
+    base = date.fromisoformat(dates[0])
+    if base > date.today():
+        return items
+    delta = (date.today() + timedelta(days=1) - base).days
+
+    def shift(m):
+        return str(date.fromisoformat(m.group(0)) + timedelta(days=delta))
+
+    return json.loads(DATE_RE.sub(shift, raw))
 
 
 def check(name, cond, detail=""):
@@ -120,7 +143,7 @@ def main() -> int:
         print(f"FAIL 测试集不存在：{args.testset}")
         return 2
     testset = json.loads(Path(args.testset).read_text(encoding="utf-8"))
-    items = testset["items"]
+    items = roll_dates(testset["items"])
 
     print(f"路由评测开始：{len(items)} 条 × {args.runs} 次 = "
           f"{len(items) * args.runs} 次 DeepSeek 调用（约 {len(items) * args.runs * 8} 秒）")
@@ -211,7 +234,15 @@ def main() -> int:
         FAIL += 1
     finally:
         # 清理：取消 prebook 预约 + 删测试预约/用户
+        # ㉕ 补：提问账号每轮 /api/chat 都落 ai_usage，ai_usage.user_id 外键
+        # RESTRICT 会挡 user 删除（2026-11-11 实测 1451）——必须先删子表再删用户
         with engine.connect() as conn:
+            conn.execute(text(
+                "DELETE FROM ai_usage WHERE user_id IN "
+                "(SELECT id FROM `user` WHERE account LIKE 'toolroute%')"))
+            conn.execute(text(
+                "DELETE FROM notification WHERE user_id IN "
+                "(SELECT id FROM `user` WHERE account LIKE 'toolroute%')"))
             conn.execute(text(
                 "DELETE b FROM booking b JOIN `user` u ON b.user_id = u.id "
                 "WHERE u.account LIKE 'toolroute%'"))

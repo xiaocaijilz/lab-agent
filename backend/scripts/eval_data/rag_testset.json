@@ -4,7 +4,7 @@
     "top_k": 5,
     "generated_by": "scripts/gen_rag_testset.py",
     "generated_at": "2026-10-27",
-    "item_count": 119,
+    "item_count": 120,
     "note": "硬案例（hard_*/手工反例）可人工微调 relevant_doc_ids 后提交；hard_16-19 为⑥多轮指代案例"
   },
   "items": [
@@ -1122,6 +1122,16 @@
       ],
       "category": "否定句式",
       "note": "手工案例（时间边界+确认句式）"
+    },
+    {
+      "id": "hard_26",
+      "query": "容量为36人的实验室是哪个",
+      "relevant_doc_ids": [
+        "overview",
+        "labs_13"
+      ],
+      "category": "lab",
+      "note": "人工添加：2026-11-11 线上幻觉案例（模型把物联网综合实验室答成不存在的通信工程实验室）"
     }
   ]
 }

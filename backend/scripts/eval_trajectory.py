@@ -247,6 +247,17 @@ def main() -> int:
         FAIL += 1
     finally:
         with engine.connect() as conn:
+            # ㉕ 补：轨迹账号每轮 /api/chat 都会落 ai_usage（AI 用量账本），
+            # ai_usage.user_id 外键 RESTRICT 会挡 user 删除（2026-11-11 实测：
+            # "Cannot delete or update a parent row"）——必须先删子表再删用户。
+            # notification 一并防删：账号若被审核过会落通知行（外键挂 booking，
+            # 这里按 user_id 先清，双保险不依赖历史状态）
+            conn.execute(text(
+                "DELETE FROM ai_usage WHERE user_id IN "
+                "(SELECT id FROM `user` WHERE account = :a)"), {"a": ACCOUNT})
+            conn.execute(text(
+                "DELETE FROM notification WHERE user_id IN "
+                "(SELECT id FROM `user` WHERE account = :a)"), {"a": ACCOUNT})
             conn.execute(text(
                 "DELETE b FROM booking b JOIN `user` u ON b.user_id = u.id "
                 "WHERE u.account = :a"), {"a": ACCOUNT})

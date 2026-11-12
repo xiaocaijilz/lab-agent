@@ -201,6 +201,9 @@ async function runStream(history) {
 function handleConfirmBooking(payload) {
   const desc = []
   desc.push(`实验室：${payload.lab_name || payload.lab_id}`)
+  // 容量最大/最小类诉求的核对依据：确认框直接显示容纳人数（tools.py
+  // draft_booking 会从实验室列表补查 capacity 带进 payload）
+  if (payload.lab_capacity != null) desc.push(`容纳人数：${payload.lab_capacity} 人`)
   if (payload.equipment_name) desc.push(`设备：${payload.equipment_name}`)
   desc.push(`日期：${payload.book_date}`)
   desc.push(`时段：${payload.start_time} - ${payload.end_time}`)

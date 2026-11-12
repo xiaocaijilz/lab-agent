@@ -9,6 +9,7 @@
 """
 
 import logging
+import re
 import threading
 
 from app.config import CHROMA_DIR, EMBEDDING_MODEL
@@ -206,6 +207,24 @@ def retrieve(query: str, top_k: int) -> list[tuple[str, str]]:
         ):
             if not any(h[0] == overview[0] for h in hits):
                 hits.append(overview)
+        # 兜底：具体容量数字反查（"容量 36 人的实验室是哪个 / 能坐 36 人的"）。
+        # 向量嵌入对数字几乎无语义——实测"容量为36人的实验室是哪个"召回
+        # 把 35 人的人工智能实验室排第一，36 人的物联网综合实验室不进 top-8，
+        # 线上模型上下文里没有答案只好编造"通信工程实验室"（2026-11-11）。
+        # 数字是零成本的精确信号：文档里"容纳 {n} 人 / 容纳人数：{n} 人"
+        # 原文命中即补（概况 + 总览都含这两句话式）。
+        for num_pat in (r"(\d+)\s*人", r"容量\s*(\d+)", r"能坐\s*(\d+)", r"容纳\s*(\d+)"):
+            m = re.search(num_pat, query)
+            if not m:
+                continue
+            num = m.group(1)
+            for doc_id, (title, body) in _all_docs.items():
+                if doc_id != "overview" and not doc_id.startswith("labs_"):
+                    continue
+                if f"容纳 {num} 人" in body or f"容纳人数：{num} 人" in body:
+                    if not any(h[0] == title for h in hits):
+                        hits.append((title, body))
+            break
         # 人工文档常驻：可能已被检索命中过，按标题去重后再追加
         for title, body in _manual_docs:
             if not any(h[0] == title for h in hits):

@@ -1,31 +1,31 @@
 {
   "testset": "D:\\BaiduNetdiskDownload\\lab--agent\\backend\\scripts\\eval_data\\rag_testset.json",
   "counts": {
-    "total": 119,
-    "positive": 117,
+    "total": 120,
+    "positive": 118,
     "negative": 2
   },
   "top_k": 5,
   "production": {
     "recall": 1.0,
-    "precision": 0.12144868426919708,
+    "precision": 0.12211437338555982,
     "hit": 1.0,
-    "mrr": 0.9252136752136753,
-    "avg_len": 9.991452991452991
+    "mrr": 0.9230225988700566,
+    "avg_len": 9.991525423728813
   },
   "raw_vector": {
-    "recall": 0.9615384615384616,
-    "hit": 0.9658119658119658
+    "recall": 0.9533898305084746,
+    "hit": 0.9576271186440678
   },
   "raw_vector_by_k": {
     "1": {
-      "recall": 0.8076923076923077
+      "recall": 0.809322033898305
     },
     "3": {
-      "recall": 0.9529914529914529
+      "recall": 0.9449152542372882
     },
     "5": {
-      "recall": 0.9615384615384616
+      "recall": 0.9533898305084746
     }
   },
   "by_category": {
@@ -36,10 +36,10 @@
       "mrr": 1.0
     },
     "lab": {
-      "n": 20,
+      "n": 21,
       "recall": 1.0,
-      "precision": 0.13136946386946385,
-      "mrr": 1.0
+      "precision": 0.13463758463758463,
+      "mrr": 0.9603174603174603
     },
     "safety": {
       "n": 10,
@@ -51,7 +51,7 @@
       "n": 40,
       "recall": 1.0,
       "precision": 0.1244047619047619,
-      "mrr": 0.9145833333333334
+      "mrr": 0.9270833333333334
     },
     "overview": {
       "n": 2,

@@ -61,6 +61,20 @@ class UsageAcc:
         self.calls = 0
         self.tool_rounds = 0
         self.rag_hits = 0
+        # ⑳.5 工具调用成败计数（看板 AI 运行概览"工具调用成功率"的分子分母）：
+        # 每次 execute_tool 返回后按结果是否带 {"error": ...} 归类，见 _count_tool_result
+        self.tool_success = 0
+        self.tool_fail = 0
+        # 会话总耗时（毫秒）：stream_chat 收口时结算，落 ai_usage.response_ms。
+        # 口径 = 请求进入 → 流结束/中断，含工具轮与 RAG，即用户感知的响应时间
+        self._t0 = time.monotonic()
+        self.response_ms = 0
+        # ⑩① 取证字段：用户最后一条消息 + 模型最终回答文本（截断），随汇总行
+        # 进日志。链路追踪此前只记账本（token/轮次/命中），不记"说了什么"——
+        # 2026-11-11 线上幻觉案（把物联网综合实验室答成不存在的"通信工程
+        # 实验室"）无法从日志直接定罪，补上这两段后一条 grep 即可还原对话。
+        self.question = ""
+        self.answer = ""
 
     def add(self, usage: dict | None, purpose: str) -> None:
         """把一次 LLM 响应的 usage 记入账本并打一行明细日志"""
@@ -76,8 +90,32 @@ class UsageAcc:
         logger.info("usage 调用 用途=%s prompt=%d completion=%d", purpose, prompt, completion)
 
     def summary(self) -> str:
-        return (f"usage 汇总 prompt={self.prompt} completion={self.completion} "
-                f"calls={self.calls} rounds={self.tool_rounds} hits={self.rag_hits}")
+        base = (f"usage 汇总 prompt={self.prompt} completion={self.completion} "
+                f"calls={self.calls} rounds={self.tool_rounds} hits={self.rag_hits} "
+                f"tool_ok={self.tool_success} tool_fail={self.tool_fail} "
+                f"ms={self.response_ms}")
+        # ⑩① 取证字段追加在尾部：usage_stats.py 等汇总脚本按前缀解析，加在
+        # 尾部不破坏既有格式；换行压成空格防止一条记录撑成多行
+        if self.question:
+            base += f" q={' '.join(self.question.split())[:80]}"
+        if self.answer:
+            base += f" a={' '.join(self.answer.split())[:120]}"
+        return base
+
+    def count_tool_result(self, result: str) -> None:
+        """把一次工具执行结果归类为成功/失败（供 ai_usage 聚合成功率）。
+
+        判定协议与模型看到的口径一致：execute_tool/_get_json 保证返回 JSON 串，
+        失败统一是 {"error": ...}（缺参数/网络异常/HTTP 非 2xx/解析失败都走这条），
+        成功是数据 JSON。解析不了按成功计——execute_tool 不会产出非 JSON。"""
+        try:
+            data = json.loads(result)
+        except (ValueError, TypeError):
+            data = None
+        if isinstance(data, dict) and "error" in data:
+            self.tool_fail += 1
+        else:
+            self.tool_success += 1
 
 # 降级提示词：RAG 不可用（未开启/初始化失败/检索没命中）时的兜底，
 # 内容同旧版——只介绍预约流程，明确"查不到真实数据，不许编造"。
@@ -98,7 +136,8 @@ SYSTEM_PROMPT_FALLBACK = (
 RAG_PROMPT_TEMPLATE = (
     "你是智能实验室预约系统的助手，请遵守以下规则：\n"
     "1. 优先依据下方【参考资料】回答问题，回答要简洁、用中文；只围绕用户问题回答，参考资料中与问题无关的内容不要展开介绍。\n"
-    "2. 参考资料没有覆盖的问题，如实说明“知识库中没有相关信息”，并引导用户到 实验室列表/预约 页面查看，绝不编造具体数据；参考资料只能覆盖部分内容时（例如列表不完整），先回答已查到的部分，再提示“完整列表请到实验室列表页面查看”。\n"
+    "2. 参考资料没有覆盖的问题，如实说明“知识库中没有相关信息”，并引导用户到 实验室列表/预约 页面查看，绝不编造具体数据；参考资料只能覆盖部分内容时（例如列表不完整），先回答已查到的部分，再提示“完整列表请到实验室列表页面查看”。设备数量/库存这类聚合比较（哪个最多、几台）参考资料必然只覆盖部分设备，禁止据此断言“最多/并列第一”，提示用户到设备列表页面查看完整数据。"
+    "实验室/设备名称必须逐字来自参考资料原文，禁止改写、拼接或凭印象编造名称——系统里没有的名称绝不能说有（线上实测：把“物联网综合实验室”答成“通信工程实验室”）。\n"
     "3. 你无法查询实时预约占用情况：凡涉及“某天某时段能不能约/有没有被约满”，一律回答“能否预约以预约页面提交时的实际提示为准”，引导用户登录后到预约页面操作，不得断言有空余或已满。\n"
     "4. 回答中不要出现“资料1”这类编号。\n\n"
     "【参考资料】\n{context}"
@@ -132,6 +171,10 @@ TOOL_PROMPT_TEMPLATE = (
     "换算成 YYYY-MM-DD，禁止凭空猜日期；用户没说明是哪天时先追问。\n"
     "1. 静态知识（预约流程、规则、开放时间、设备使用说明、安全规范）优先依据下方【参考资料】回答，"
     "回答要简洁、用中文；只围绕用户问题回答，参考资料中与问题无关的内容不要展开介绍。\n"
+    "   - 实验室/设备名称必须逐字来自【参考资料】或工具返回的原文，禁止改写、拼接或凭印象编造名称"
+    "（线上实测：用户问“容量36的实验室”，模型把“物联网综合实验室”答成“通信工程实验室”，"
+    "系统里根本没有这个实验室）。拿不准名称时先调 list_labs 用返回里的真实名称确认，"
+    "找不到就如实告知“系统中没有”。\n"
     "2. 实时预约情况（某天某时段能不能约、是否约满、剩余数量）必须调用工具查询："
     "先查实验室/设备 ID（list_labs / list_equipment），再调用 check_availability；"
     "只能依据工具返回结果回答，工具查询失败时如实告知暂时查不到，绝不编造。"
@@ -149,7 +192,11 @@ TOOL_PROMPT_TEMPLATE = (
     "6. 用户明确表达预约意图（“帮我约/想预约/提交预约”）时，调用 draft_booking 生成预约草稿：\n"
     "   - 实验室/设备名称先用 list_labs / list_equipment 解析成 ID；\n"
     "   - 日期与时间必须来自用户原话并换算成 YYYY-MM-DD / HH:mm——用户没给的日期、时段、设备等任何信息，先追问，禁止编造；\n"
-    "   - draft_booking 会自动预检并只生成草稿、不真正提交；预检不通过时必须先明确说明该时段不可预约并转述预检原因（如“已被预约”），再给用户建议（④ 评测 S4 实测：模型只问“要不要查其他时段”而不说原因，用户会一头雾水）。\n"
+    "   - draft_booking 会自动预检并只生成草稿、不真正提交；预检不通过（draft_ok=false）时，回答的第一句必须先下结论“该时段不可预约”并原样转述预检原因（如“已被预约”），然后才能给建议或问要不要换时间——严禁跳过原因直接问“想调整到哪个时间段”（④ 评测 S4 多次实测模型都这样跳步，用户会一头雾水）。\n"
+    "   - 信息齐全时必须在当前这轮直接调用 draft_booking，一步弹确认框，不要先用文字描述流程再等用户回应；信息不全时直接追问缺失项（如“请告诉我日期和时间段”），严禁对用户说“正在预检”“正在生成草稿”“正在查询”这类话——你没有真正调用工具，就什么预检和草稿都没有发生（线上实测：模型口头承诺“正在预检生成草稿”却一个工具都不调，用户干等后只能再问一遍）。\n"
+    "   - 用户说“容量最大/人数最多/最大的实验室”时：list_labs 已按容量从大到小返回，取第一项就是容量最大的开放实验室（“最小”取最后一项），不要再凭实验室名字猜；选完在确认框前的回答里说明选了哪个实验室、容量多少，方便用户核对。\n"
+    "   - 用户用“容量 N 人 / 能坐 N 人 / N 人的实验室”这种具体数字指代实验室时：先调 list_labs，用返回里的 capacity 字段匹配 N 对应的实验室（多个实验室容量并列相同时全部列出让用户选），禁止凭印象报实验室名。\n"
+    "   - 用户问“哪个设备数量最多 / 库存最多 / 有几台设备”这类设备数量聚合问题时：先调 list_equipment，返回已按数量从大到小排序，取第一项即数量最多的设备（并列时前几项都列出），不要跨行挑着比较、更禁止凭印象或凭【参考资料】里的设备文档判断“最多”——参考资料只覆盖部分设备（线上实测 2026-11-11：真实最大是数字电路实验室 4 种设备各 48 台，模型却答嵌入式系统实验室三种设备各 30 台）。\n"
     "7. 对话里出现以“（系统：”开头的消息时，说明用户在确认框里的操作结果已经发生（预约已创建/已取消/提交失败），直接基于该结果向用户汇报，不要再调用 draft_booking，也不要再追问。\n\n"
     "【参考资料】\n{context}"
 )
@@ -416,6 +463,7 @@ async def _run_tool_loop(
                 # ④ args 进 SSE 事件：预约流程评测靠它断言"模型到底传了什么参数"
                 yield _sse({"type": "tool", "name": name, "status": "start", "args": arguments})
                 result = await execute_tool(name, arguments, auth_header, client)
+                acc.count_tool_result(result)
                 yield _sse({"type": "tool", "name": name, "status": "done"})
                 conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
                 # ④ 草稿预检通过 → 推确认事件并结束本轮，等前端把用户在确认框
@@ -443,6 +491,7 @@ async def _run_tool_loop(
                     result = await execute_tool(
                         tc["function"]["name"], args, auth_header, client
                     )
+                    acc.count_tool_result(result)
                     return tc, result
 
             results = await asyncio.gather(*(_run_one(tc, a) for tc, a in parsed))
@@ -484,10 +533,12 @@ def _persist_usage(user_id: int | None, acc: UsageAcc, finished: bool) -> None:
         with engine.connect() as conn:
             conn.execute(text(
                 "INSERT INTO ai_usage "
-                "(user_id, prompt_tokens, completion_tokens, tool_rounds, rag_hits, finished) "
-                "VALUES (:u, :p, :c, :r, :h, :f)"),
+                "(user_id, prompt_tokens, completion_tokens, tool_rounds, rag_hits, finished, "
+                "tool_success, tool_fail, response_ms) "
+                "VALUES (:u, :p, :c, :r, :h, :f, :ts, :tf, :ms)"),
                 {"u": user_id, "p": acc.prompt, "c": acc.completion,
-                 "r": acc.tool_rounds, "h": acc.rag_hits, "f": 1 if finished else 0})
+                 "r": acc.tool_rounds, "h": acc.rag_hits, "f": 1 if finished else 0,
+                 "ts": acc.tool_success, "tf": acc.tool_fail, "ms": acc.response_ms})
             conn.commit()
     except Exception:
         logger.warning("ai_usage 落库失败（看板少一行，不影响聊天）", exc_info=True)
@@ -521,24 +572,37 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
     acc = UsageAcc()
     finished = True
     try:
+        # ⑩① 取证：记录用户最后一条消息（触发本次对话的原文）
+        q_raw = next((m.content or "" for m in reversed(messages) if m.role == "user"), "")
+        acc.question = " ".join(q_raw.split())[:80]
         # ⑧ meta 必须是流的第一帧：meta 之后的任何事件都属于这次对话，
         # 前端拿它给错误提示拼 trace_id（Java 代理只透传字节，无需感知）
         yield _sse({"type": "meta", "trace_id": trace_id_var.get()})
         async for evt in _stream_chat_impl(messages, auth_header, acc):
+            # ⑩① 取证：顺路累积 delta 事件 = 模型最终回答文本（供汇总行落日志）
+            if isinstance(evt, str) and evt.startswith("data:") and '"type": "delta"' in evt:
+                try:
+                    acc.answer += json.loads(evt[5:].strip()).get("content", "")
+                except ValueError:
+                    pass
             yield evt
         # ⑨ 会话正常结束：一条汇总行收口（带 trace_id + 日期，汇总脚本按此
-        # 算日/月成本；与 ⑧ 联动，grep 一个 trace_id 就是这条对话的成本账）
+        # 算日/月成本；与 ⑧ 联动，grep 一个 trace_id 就是这条对话的成本账）。
+        # response_ms 先结算再打日志——finally 里还会再赋一次（幂等）供落库
+        acc.response_ms = int((time.monotonic() - acc._t0) * 1000)
         logger.info(acc.summary())
     except asyncio.CancelledError:
         # ⑦ 客户端断开（关页面/断网）：FastAPI 会取消生成器任务。记日志后
         # 必须原样 re-raise——吞掉 CancelledError 会让任务继续跑，是 asyncio 反模式。
         # 中断会话也打一条部分汇总：断开前烧掉的 token 同样是成本
         finished = False
+        acc.response_ms = int((time.monotonic() - acc._t0) * 1000)
         logger.info("客户端断开连接，会话中止（已取消）；部分 %s", acc.summary())
         raise
     finally:
         # ⑮ 正常/中断都落一行 ai_usage；to_thread 不阻塞事件循环。
         # 生成器从未启动（连接即断）时 finally 不执行，自然不落库
+        acc.response_ms = int((time.monotonic() - acc._t0) * 1000)
         try:
             await asyncio.to_thread(_persist_usage, user_id, acc, finished)
         except Exception:

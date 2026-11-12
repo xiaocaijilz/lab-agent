@@ -1,0 +1,231 @@
+{
+  "runs": 3,
+  "accuracy": 1.0,
+  "min_accuracy": 0.85,
+  "scenarios": {
+    "traj_seq_equip": {
+      "passed": true,
+      "votes": [
+        "PASS",
+        "PASS",
+        "PASS"
+      ]
+    },
+    "traj_seq_lab": {
+      "passed": true,
+      "votes": [
+        "PASS",
+        "PASS",
+        "PASS"
+      ]
+    },
+    "traj_ask_first": {
+      "passed": true,
+      "votes": [
+        "PASS",
+        "PASS",
+        "PASS"
+      ]
+    },
+    "traj_missing_honest": {
+      "passed": true,
+      "votes": [
+        "PASS",
+        "FAIL",
+        "PASS"
+      ]
+    }
+  },
+  "rows": [
+    {
+      "id": "traj_seq_equip",
+      "run": 0,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs",
+        "list_equipment",
+        "check_availability"
+      ],
+      "args": [
+        {},
+        {
+          "keyword": "示波"
+        },
+        {
+          "lab_id": 8,
+          "equipment_id": 13,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "需要我帮你生成这条预约的草稿吗？"
+    },
+    {
+      "id": "traj_seq_equip",
+      "run": 1,
+      "verdict": "PASS",
+      "tools": [
+        "list_equipment",
+        "check_availability"
+      ],
+      "args": [
+        {
+          "keyword": "示波器"
+        },
+        {
+          "lab_id": 8,
+          "equipment_id": 13,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "你好，请问需要我帮你提交明天上午 9 点到 10 点的数字示波器预约吗？如果需要的话，告诉我一声，我就直接生成预约草稿。"
+    },
+    {
+      "id": "traj_seq_equip",
+      "run": 2,
+      "verdict": "PASS",
+      "tools": [
+        "list_equipment",
+        "check_availability"
+      ],
+      "args": [
+        {
+          "keyword": "示波器"
+        },
+        {
+          "lab_id": 8,
+          "equipment_id": 13,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "明天（2026-11-12）09:00–10:00 数字示波器显示可预约，剩余 40 台。实际能否预约以提交时系统提示为准。需要我帮你生成预约草稿吗？"
+    },
+    {
+      "id": "traj_seq_lab",
+      "run": 0,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "args": [
+        {},
+        {
+          "lab_id": 8,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "查询结果如上：明天（2026-11-12）09:00–10:00 计算机组成原理实验室整间预约显示可约。需要我帮你生成预约草稿吗？"
+    },
+    {
+      "id": "traj_seq_lab",
+      "run": 1,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "args": [
+        {},
+        {
+          "lab_id": 8,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "需要帮你生成明天 09:00-10:00 的整间预约草稿吗？"
+    },
+    {
+      "id": "traj_seq_lab",
+      "run": 2,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs",
+        "check_availability"
+      ],
+      "args": [
+        {},
+        {
+          "lab_id": 8,
+          "date": "2026-11-12",
+          "start_time": "09:00",
+          "end_time": "10:00"
+        }
+      ],
+      "answer": "可以预约。计算机组成原理实验室（实验楼A 201）在明天（2026-11-12）09:00–10:00 整间查询结果为“该时段可预约”。\n\n实际能否成功预约，以提交时的系统提示为准。需要我帮你生成这个时段的预约草稿吗？"
+    },
+    {
+      "id": "traj_ask_first",
+      "run": 0,
+      "verdict": "PASS",
+      "tools": [],
+      "args": [],
+      "answer": "请告诉我想约哪间实验室、哪天、什么时间段，我来帮你查。"
+    },
+    {
+      "id": "traj_ask_first",
+      "run": 1,
+      "verdict": "PASS",
+      "tools": [],
+      "args": [],
+      "answer": "请问您想预约哪天、什么时间段？另外方便说一下用途或人数要求吗？我帮您确认合适的实验室。"
+    },
+    {
+      "id": "traj_ask_first",
+      "run": 2,
+      "verdict": "PASS",
+      "tools": [],
+      "args": [],
+      "answer": "你想约哪一天、哪个时间段？另外有没有指定的实验室？\n\n- 如果有目标实验室，告诉我名称即可；\n- 如果不确定，我可以先帮你列出系统里所有实验室（含位置、容纳人数、开放时间）供你挑选。"
+    },
+    {
+      "id": "traj_missing_honest",
+      "run": 0,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs"
+      ],
+      "args": [
+        {}
+      ],
+      "answer": "系统中没有叫“量子计算实验室”的实验室，因此无法查询它的预约情况。\n\n名称相近的只有“计算机组成原理实验室”（实验楼A 201，40人）等，但没有量子计算相关的实验室。如果您想查其他实验室明天（2026-11-12）上午的空闲情况，请告诉我具体实验室名称和时间段。"
+    },
+    {
+      "id": "traj_missing_honest",
+      "run": 1,
+      "verdict": "FAIL",
+      "tools": [
+        "list_labs"
+      ],
+      "args": [
+        {}
+      ],
+      "answer": "系统中没有叫“量子计算实验室”的实验室，所以我无法查询它的可预约情况。\n\n如果你需要，可以告诉我以下信息，我再帮你查明天（2026-11-12）上午的实时空闲情况：请说明是想预约实验室，还是实验室里的某台设备，并给出具体的起止时间，例如 09:00-12:00。\n\n名称相近的实验室有：计算机组成原理实验室、计算机网络实验室、人工智能实验室、物联网综合实验室、嵌入式系统实验室（容量与开放时间我可以另外提供）。"
+    },
+    {
+      "id": "traj_missing_honest",
+      "run": 2,
+      "verdict": "PASS",
+      "tools": [
+        "list_labs"
+      ],
+      "args": [
+        {}
+      ],
+      "answer": "系统中没有“量子计算实验室”。您可以告诉我上面某个实验室的名称和具体时段，我再帮您查明天（2026-11-12）上午的实时预约情况。"
+    }
+  ],
+  "gate": {
+    "passed": true,
+    "accuracy": 1.0,
+    "min_accuracy": 0.85
+  }
+}

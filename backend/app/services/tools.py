@@ -198,7 +198,25 @@ async def execute_tool(
         }
         if arguments.get("equipment_id") is not None:
             params["equipment_id"] = arguments["equipment_id"]
-        return await _get_json(client, "/api/booking/availability", auth_header, params)
+        raw = await _get_json(client, "/api/booking/availability", auth_header, params)
+        # 不可约时把"必须转述原因"的指令写进返回值（与 draft_booking 的
+        # model_hint 同款）：④ 评测 S4 实测模型拿到不可约结果后常跳过原因
+        # 直接问"想换到哪个时间段"（三跑两挂），指令跟着数据走比系统
+        # 提示词里的规则更接近模型的注意力焦点。
+        try:
+            result = json.loads(raw)
+            if isinstance(result, dict) and result.get("available") is False:
+                reason = result.get("reason") or "该时段已被预约或不可用"
+                result["model_hint"] = (
+                    f"该时段不可预约，原因：{reason}。你的回答第一句必须先下结论"
+                    f"“该时段不可预约，原因：{reason}”，然后才能问用户"
+                    f"要不要换时间或给建议——严禁跳过原因直接问"
+                    f"“想调整到哪个时间段”。"
+                )
+                return json.dumps(result, ensure_ascii=False)
+        except ValueError:
+            pass
+        return raw
 
     if name == "list_labs":
         raw = await _get_json(
@@ -221,6 +239,11 @@ async def execute_tool(
                 }
                 for l in items.get("items", [])
             ]
+            # 按容量降序返回：模型有"取列表第一项"的惯性（线上实测：用户要
+            # "容量最大的实验室"，模型不比较 capacity 直接取第一项，把 24 人
+            # 的机器人实验室当最大约了出去）。数据顺序与模型惯性对齐——
+            # 第一项即容量最大，模型"拿第一个"也拿不错；提示词里同步写明。
+            trimmed.sort(key=lambda l: -(l.get("capacity") or 0))
             return json.dumps(trimmed, ensure_ascii=False)
         except (ValueError, TypeError, KeyError, AttributeError):
             return json.dumps({"error": "实验室列表解析失败"}, ensure_ascii=False)
@@ -248,6 +271,12 @@ async def execute_tool(
                 }
                 for e in items.get("items", [])
             ]
+            # 按数量降序返回：与 list_labs 的容量降序同款治理——模型有
+            # "取列表第一项"的惯性（线上实测 2026-11-11：用户问"哪个设备
+            # 数量最多"，模型不跨行比较 quantity，答了 30 台的嵌入式三件套，
+            # 真实最大是 48 台的数字电路实验室四件套）。数据顺序与模型惯性
+            # 对齐，第一项即数量最多（并列时前几项都是）。
+            trimmed.sort(key=lambda e: -(e.get("quantity") or 0))
             return json.dumps(trimmed, ensure_ascii=False)
         except (ValueError, TypeError, KeyError, AttributeError):
             return json.dumps({"error": "设备列表解析失败"}, ensure_ascii=False)
@@ -289,10 +318,41 @@ async def execute_tool(
         if arguments.get("remark"):
             payload["remark"] = arguments["remark"]
         if not precheck.get("available"):
-            return json.dumps({"draft_ok": False, "precheck": precheck}, ensure_ascii=False)
+            # 预检不通过：把"必须转述原因"的指令直接写进工具返回值——
+            # 提示词里这条规则模型遵守率只有约 1/3（④ 评测 S4 三跑两挂，
+            # 模型总是跳过原因直接问"想换到哪个时间段"）。工具结果是模型
+            # 注意力最高的上下文，指令跟着数据走比写在系统提示词里更管用。
+            reason = precheck.get("reason") or "该时段已被预约或不可用"
+            return json.dumps(
+                {
+                    "draft_ok": False,
+                    "precheck": precheck,
+                    "model_hint": (
+                        f"预检不通过：{reason}。你的回答第一句必须先下结论"
+                        f"“该时段不可预约，原因：{reason}”，然后才能问用户"
+                        f"要不要换时间或给建议——严禁跳过原因直接问"
+                        f"“想调整到哪个时间段”。"
+                    ),
+                },
+                ensure_ascii=False,
+            )
         payload["lab_name"] = precheck.get("lab_name")
         if precheck.get("equipment_name"):
             payload["equipment_name"] = precheck["equipment_name"]
+        # 展示字段：容纳人数——availability 不返回 capacity，这里补查一次
+        # 实验室列表。用户说"容量最大"时确认框必须直接显示人数供核对
+        # （线上实测：模型选了 24 人的实验室用户没察觉，确认框只显示名称
+        # 不足以核对"容量最大"这个诉求）。查询失败不阻塞起草。
+        try:
+            labs_raw = await _get_json(
+                client, "/api/lab/student", auth_header, {"page": 1, "page_size": 100}
+            )
+            for _lab in (json.loads(labs_raw) or {}).get("items", []):
+                if _lab.get("id") == arguments["lab_id"] and _lab.get("capacity") is not None:
+                    payload["lab_capacity"] = _lab["capacity"]
+                    break
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
         payload["precheck"] = {
             "available": True,
             "reason": precheck.get("reason"),

@@ -10,8 +10,8 @@
   - 注册一次性学生账号 avu01~20（已存在则直接登录）；
   - 夹具自动发现：lab = 容量 ≥ 库存+1（equ 能填到 c1 边界）、有第二台设备、
     开放窗口 ≥ 7 小时的实验室；equ = 其中库存最小的设备；
-  - 14 个用例覆盖接口的全部 rule 分支：可用/停用边界、时间边界、五规则矩阵、
-    错误信封、未登录；
+  - 15 个用例覆盖接口的全部 rule 分支：可用/停用边界、时间边界、五规则矩阵、
+    错误信封、未登录、报修联动（repair_open）；
   - 所有断言自动判定，最后打印汇总；清理放在 finally 里总是执行。
 """
 import sys
@@ -60,9 +60,23 @@ def slots(lab, n=7):
     return out
 
 
+def find_free_date(conn, lab_id: int, horizon: int = 30):
+    """㉖ 夹具自愈：从明天起扫描 horizon 天，找该实验室"当天无任何有效预约
+    （status 1/2）"的日期。固定 today+7 会被真实存量预约压住夹具时段
+    （2026-11-11 #1654、2026-11-12 #1778/#1658 连续两天打地鼠）；
+    保守策略（当天有预约就跳过）换确定性，夹具本来只需要"干净的一天"。"""
+    for i in range(1, horizon + 1):
+        d = (date.today() + timedelta(days=i)).isoformat()
+        n = conn.execute(text(
+            "SELECT COUNT(*) FROM booking WHERE lab_id=:l AND book_date=:d"
+            " AND status IN (1,2)"), {"l": lab_id, "d": d}).scalar()
+        if n == 0:
+            return d
+    return None
+
+
 def main():
     global PASS, FAIL, SKIP
-    d_test = (date.today() + timedelta(days=7)).isoformat()
     d_yesterday = (date.today() - timedelta(days=1)).isoformat()
 
     created_bookings = []  # 所有测试预约 id，清理用
@@ -134,6 +148,14 @@ def main():
         s1, s2, s3, s4, s5, s6 = sa[0], sa[1], sa[2], sa[3], sa[4], sa[5]
         q = equ_e["quantity"]
         cap = lab_l["capacity"]
+
+        # ㉖ 夹具日期动态发现：避开真实存量预约（固定 today+7 连续两天被打地鼠）
+        with engine.connect() as conn:
+            d_test = find_free_date(conn, lab_l["id"])
+        if not d_test:
+            print("[setup] 未来 30 天该实验室每天都有预约，无法继续")
+            sys.exit(2)
+        print(f"[setup] 夹具日期={d_test}（该实验室当天无有效预约）")
 
         # ---------- 预约 / 可用性查询 helper ----------
         def book(tok, equ_id, d, s, e):
@@ -339,6 +361,26 @@ def main():
                     "start_time": "10:00", "end_time": "11:00"})
         check("无 Authorization → 401", r.status_code == 401, f"实际 {r.status_code}")
 
+        # ========== 15. 报修联动：已受理工单 → repair_open ==========
+        # ㉖ 边界加固：预约侧必须查 equipment_repair——设备 status 仍=1 但存在
+        # 已受理/维修中工单时不可约（规则 repair_open）。夹具直插 status=1 工单，
+        # 不碰设备行；修复前该断言 FAIL=暴露"受理不勾停用照样可约"的洞。
+        print("\n[15] 报修联动（已受理工单 → repair_open）")
+        s7 = sa[6]
+        with engine.connect() as conn:
+            uid = conn.execute(text(
+                "SELECT id FROM `user` WHERE account='avu01'")).scalar()
+            conn.execute(text(
+                "INSERT INTO equipment_repair (equipment_id, lab_id, reporter_id,"
+                " fault_type, description, priority, status, create_time, update_time)"
+                " VALUES (:e, :l, :r, '边界加固验证',"
+                " 'verify_availability repair_open 夹具', 0, 1, NOW(), NOW())"),
+                {"e": equ_e["id"], "l": lab_l["id"], "r": uid})
+            conn.commit()
+        expect_rule(tokens[0], equ_e["id"], d_test, *s7,
+                    "已受理工单挂起时查设备 @S8 → rule=repair_open",
+                    "repair_open", frag="报修单")
+
     except Exception as e:  # noqa: BLE001 —— 异常也要走 finally 清理
         global FAIL
         FAIL += 1
@@ -346,7 +388,21 @@ def main():
         traceback.print_exc()
     finally:
         # ---------- 清理：删测试预约、测试用户 ----------
+        # ㉔ 补：审核会落 notification 表，notification.booking_id 外键 RESTRICT
+        # 会挡 booking 删除——必须先删通知再删预约再删用户
+        # ㉖ 补：报修夹具工单挂在 reporter（avu 用户）上，equipment_repair.reporter_id
+        # 与 repair_log.repair_id 外键同样会挡 user 删除——先删工单日志/工单
         with engine.connect() as conn:
+            conn.execute(text(
+                "DELETE rl FROM repair_log rl JOIN equipment_repair er"
+                " ON rl.repair_id = er.id JOIN `user` u ON er.reporter_id = u.id"
+                " WHERE u.account LIKE 'avu%'"))
+            conn.execute(text(
+                "DELETE er FROM equipment_repair er JOIN `user` u"
+                " ON er.reporter_id = u.id WHERE u.account LIKE 'avu%'"))
+            conn.execute(text(
+                "DELETE n FROM notification n JOIN booking b ON n.booking_id = b.id "
+                "JOIN `user` u ON b.user_id = u.id WHERE u.account LIKE 'avu%'"))
             conn.execute(text(
                 "DELETE b FROM booking b JOIN `user` u ON b.user_id = u.id "
                 "WHERE u.account LIKE 'avu%'"))
