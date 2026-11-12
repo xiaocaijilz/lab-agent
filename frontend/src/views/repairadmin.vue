@@ -130,7 +130,7 @@
       </el-table-column>
       <!-- 状态：五态（文案和 tag 颜色见 script 里的 STATUS_MAP，
            与学生端 myrepair.vue 保持同一份映射） -->
-      <el-table-column label="状态" width="90" align="center">
+      <el-table-column label="状态" width="110" align="center">
         <template #default="{ row }">
           <el-tag
             :type="STATUS_MAP[row.status]?.type || 'info'"
@@ -138,6 +138,16 @@
           >
             {{ STATUS_MAP[row.status]?.text || '未知' }}
           </el-tag>
+          <!-- ㉗·续 追加待确认徽标：本单名下其他同学的待确认追加数（后端
+               pending_appends 子查询，只主单有值）——提醒管理员去详情采纳/驳回 -->
+          <el-badge
+            v-if="(row.pending_appends ?? 0) > 0"
+            :value="row.pending_appends"
+            type="warning"
+            class="append-badge"
+          >
+            <el-button link size="small" style="margin-left: 4px; padding: 0">追加</el-button>
+          </el-badge>
         </template>
       </el-table-column>
       <el-table-column label="负责人" min-width="100" show-overflow-tooltip>
@@ -183,15 +193,17 @@ import { getLabOptions } from '@/api/lab'
 const route = useRoute()
 const router = useRouter()
 
-// 报修状态五态映射（和学生端 myrepair.vue 保持同一份文案/颜色，改的时候
+// 报修状态映射（和学生端 myrepair.vue 保持同一份文案/颜色，改的时候
 // 两处一起改；语义见 backend equipment_repair.status 注释）：
-// 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回
+// 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回，5=待确认追加，6=已并入
 const STATUS_MAP = {
   0: { text: '待受理', type: 'warning' },
   1: { text: '已受理', type: 'primary' },
   2: { text: '维修中', type: 'info', effect: 'dark' },
   3: { text: '已完成', type: 'success' },
-  4: { text: '已驳回', type: 'danger' }
+  4: { text: '已驳回', type: 'danger' },
+  5: { text: '待确认追加', type: 'warning', effect: 'light' },
+  6: { text: '已并入', type: 'info' }
 }
 
 // 列表三件套：当前页数据 / 总条数 / 加载状态
@@ -329,3 +341,10 @@ onMounted(() => {
   loadLabOptions()
 })
 </script>
+
+<style scoped>
+/* ㉗·续 状态列里的追加待确认徽标：sup 与"追加"文字并排不叠行 */
+.append-badge {
+  vertical-align: middle;
+}
+</style>

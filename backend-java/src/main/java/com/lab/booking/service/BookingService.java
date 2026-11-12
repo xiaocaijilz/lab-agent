@@ -100,6 +100,7 @@ public class BookingService {
         // 所属实验室为准，前端传错 lab_id 必须在这里拦下
         // （final + 双分支赋值：后面要被锁临界区的 lambda 捕获）
         final Equipment equipment;
+        final EquipmentRepair openRepair;
         if (data.equipmentId() != null) {
             equipment = equipmentMapper.selectById(data.equipmentId());
             if (equipment == null) {
@@ -113,8 +114,10 @@ public class BookingService {
             }
             // ㉖ 报修联动：有"已受理/维修中"（status 1/2）工单即不可约——不变量，
             // 不依赖受理弹窗是否勾选停用。待受理（0）不挡：报告≠下线，见 findActiveByEquipment
-            EquipmentRepair openRepair = repairService.findActiveByEquipment(equipment.getId());
-            if (openRepair != null) {
+            // ㉗ 部分停用：fault_count 没扣满库存时不算整型号不可约，剩余台数
+            // 继续放行，有效库存 = quantity - fault_count（锁内 c1 再按有效库存查）
+            openRepair = repairService.findActiveByEquipment(equipment.getId());
+            if (openRepair != null && faultCountOf(openRepair) >= equipment.getQuantity()) {
                 throw new BusinessException(400,
                         RepairService.repairOpenMessage(openRepair) + "，暂不可预约");
             }
@@ -123,6 +126,7 @@ public class BookingService {
             }
         } else {
             equipment = null;
+            openRepair = null;
         }
 
         // 1. 实验室存在 + 开放
@@ -174,10 +178,13 @@ public class BookingService {
                 }
             } else {
                 // c. 设备预约=按库存扣减，三条按序
-                // c1. 单台库存：同设备重叠条数 < quantity
+                // c1. 单台库存：同设备重叠条数 < 有效库存（㉗ quantity - fault_count）
                 long equCount = countEquipOverlap(data.equipmentId(), data.bookDate(), data.startTime(), data.endTime());
-                if (equCount >= equipment.getQuantity()) {
-                    throw new BusinessException(400, "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台）");
+                int faultCount = faultCountOf(openRepair);
+                if (equCount >= equipment.getQuantity() - faultCount) {
+                    throw new BusinessException(400, "该设备该时段已被约满（库存 "
+                            + equipment.getQuantity() + " 台"
+                            + (faultCount > 0 ? "，其中 " + faultCount + " 台维修中" : "") + "）");
                 }
                 // c2. 聚合容量：同实验室设备预约总数（跨设备合计）≤ 实验室容量
                 long labEquCount = countLabEquipmentBookings(data.labId(), data.bookDate(), data.startTime(), data.endTime());
@@ -254,6 +261,15 @@ public class BookingService {
                 .eq(Booking::getEquipmentId, equipmentId));
     }
 
+    /** ㉗ 有效故障台数：无维修工单=0 台故障；工单存在但 fault_count 为 null
+     *  （㉗ 之前的存量数据）按 1 台处理——默认"一台报修=一台故障"。 */
+    private static int faultCountOf(EquipmentRepair repair) {
+        if (repair == null) {
+            return 0;
+        }
+        return repair.getFaultCount() != null ? repair.getFaultCount() : 1;
+    }
+
     /** 拼 AvailabilityOut：名字/开放时间从实体取，整间预约时设备相关字段为 null */
     private static AvailabilityOut availability(boolean available, String rule, String reason,
             Integer remainingQuantity, Integer remainingCapacity, Lab lab, Equipment equipment) {
@@ -311,10 +327,12 @@ public class BookingService {
                     "该设备暂无库存，暂不可预约", 0, null, lab, equipment));
         }
         // ㉖ 报修联动：已受理/维修中工单挂起时，equipment 为 null（整间）或待受理工单
-        // 都不拦——只有"受理后的工单"改变可用性（报告≠下线，见 findActiveByEquipment）
+        // 都不拦——只有"受理后的工单"改变可用性（报告≠下线，见 findActiveByEquipment）。
+        // ㉗ 部分停用：fault_count 扣满库存才 repair_open 整挡；部分故障走 c1 有效库存
+        EquipmentRepair openRepair = null;
         if (equipment != null) {
-            EquipmentRepair openRepair = repairService.findActiveByEquipment(equipment.getId());
-            if (openRepair != null) {
+            openRepair = repairService.findActiveByEquipment(equipment.getId());
+            if (openRepair != null && faultCountOf(openRepair) >= equipment.getQuantity()) {
                 return Result.success(availability(false, "repair_open",
                         RepairService.repairOpenMessage(openRepair) + "，暂不可预约",
                         null, null, lab, equipment));
@@ -357,12 +375,14 @@ public class BookingService {
                     "该时段可预约", null, null, lab, equipment));
         }
 
-        // c1. 单台库存
+        // c1. 单台库存（㉗ 有效库存 = quantity - fault_count）
         long equCount = countEquipOverlap(equipmentId, date, startTime, endTime);
-        int remainingQuantity = equipment.getQuantity() - (int) equCount;
-        if (equCount >= equipment.getQuantity()) {
+        int faultCount = faultCountOf(openRepair);
+        int remainingQuantity = equipment.getQuantity() - faultCount - (int) equCount;
+        if (equCount >= equipment.getQuantity() - faultCount) {
             return Result.success(availability(false, "equip_full",
-                    "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台）",
+                    "该设备该时段已被约满（库存 " + equipment.getQuantity() + " 台"
+                            + (faultCount > 0 ? "，其中 " + faultCount + " 台维修中" : "") + "）",
                     0, null, lab, equipment));
         }
         // c2. 聚合容量
@@ -487,8 +507,21 @@ public class BookingService {
             }
             EquipmentRepair openRepair = repairService.findActiveByEquipment(eq.getId());
             if (openRepair != null) {
-                throw new BusinessException(400,
-                        RepairService.repairOpenMessage(openRepair) + "，无法通过该预约");
+                int faultCount = faultCountOf(openRepair);
+                if (faultCount >= eq.getQuantity()) {
+                    throw new BusinessException(400,
+                            RepairService.repairOpenMessage(openRepair) + "，无法通过该预约");
+                }
+                // ㉗ 部分停用复查：维修占了 faultCount 台后，有效库存只剩
+                // quantity - faultCount——存量有效预约（含本条）可能已把它吃满，
+                // 此时通过本条就超卖（提交时有效、受理报修后余量不足的时序洞）
+                long equOverlap = countEquipOverlap(booking.getEquipmentId(),
+                        booking.getBookDate(), booking.getStartTime(), booking.getEndTime());
+                if (equOverlap > eq.getQuantity() - faultCount) {
+                    throw new BusinessException(400, "该设备该时段余量不足（库存 "
+                            + eq.getQuantity() + " 台，其中 " + faultCount
+                            + " 台维修中），无法通过该预约");
+                }
             }
         } else {
             Lab lab = labMapper.selectById(booking.getLabId());

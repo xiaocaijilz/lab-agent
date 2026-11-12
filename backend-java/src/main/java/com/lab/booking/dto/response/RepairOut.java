@@ -35,6 +35,12 @@ public class RepairOut {
     private LocalDateTime completedAt;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
+    /** ㉗·续 追加报修单挂靠的原报修单ID（status=5/6 非空；主单 NULL） */
+    private Long parentId;
+    /** ㉗·续 该单名下待确认追加（status=5）的追加单数——仅管理员列表返回
+     *  （selectPageAdmin 子查询），列表行"N 条追加待确认"徽标的数据源；
+     *  主单才有值，追加单为 0 */
+    private Integer pendingAppends;
 
     public RepairOut() {
     }
@@ -45,7 +51,8 @@ public class RepairOut {
                      String description, Integer priority, Integer status, Long assigneeId,
                      String assigneeName, String acceptRemark, String rejectReason, String repairResult,
                      LocalDateTime acceptedAt, LocalDateTime completedAt,
-                     LocalDateTime createTime, LocalDateTime updateTime) {
+                     LocalDateTime createTime, LocalDateTime updateTime,
+                     Long parentId, Integer pendingAppends) {
         this.id = id;
         this.equipmentId = equipmentId;
         this.equipmentName = equipmentName;
@@ -67,6 +74,8 @@ public class RepairOut {
         this.completedAt = completedAt;
         this.createTime = createTime;
         this.updateTime = updateTime;
+        this.parentId = parentId;
+        this.pendingAppends = pendingAppends;
     }
 
     public Long getId() {
@@ -235,5 +244,21 @@ public class RepairOut {
 
     public void setUpdateTime(LocalDateTime updateTime) {
         this.updateTime = updateTime;
+    }
+
+    public Long getParentId() {
+        return parentId;
+    }
+
+    public void setParentId(Long parentId) {
+        this.parentId = parentId;
+    }
+
+    public Integer getPendingAppends() {
+        return pendingAppends;
+    }
+
+    public void setPendingAppends(Integer pendingAppends) {
+        this.pendingAppends = pendingAppends;
     }
 }

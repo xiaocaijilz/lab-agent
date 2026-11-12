@@ -6,12 +6,15 @@
     <!-- 学生"我的报修"分页：JOIN equipment + lab 取名称（equipment_id/lab_id 都是
          NOT NULL 外键，INNER JOIN 安全）。列表不需要 reporter/assignee 字段
          （本人已知），查询不出即 null。分页由 PaginationInnerInterceptor 自动拼，
-         不手写 LIMIT（BookingMapper.xml 同款）。 -->
+         不手写 LIMIT（BookingMapper.xml 同款）。
+         ㉗·续 parent_id 一并选出：我的报修列表把追加单也列出来（status=5/6
+         在 STATUS_MAP 有对应标签），学生能看到自己的追加单进展。 -->
     <select id="selectPageMy" resultType="com.lab.booking.dto.response.RepairOut">
         SELECT r.id, r.equipment_id,
                e.name AS equipment_name,
                r.lab_id, l.name AS lab_name,
                r.fault_type, r.description, r.priority, r.status, r.assignee_id,
+               r.parent_id,
                r.create_time, r.update_time
         FROM equipment_repair r
         JOIN equipment e ON r.equipment_id = e.id
@@ -27,7 +30,9 @@
          LEFT JOIN user 取负责人姓名（assignee_id 可空，左连接保留行）。
          筛选：status/priority/lab_id/equipment_id 等值；keyword 匹配报修人
          姓名/账号/设备名（user 表无学号字段，"按学号筛选"退化为账号）；
-         dateStart/dateEnd = 创建时间半开区间（对齐 booking admin/list 的口径）。 -->
+         dateStart/dateEnd = 创建时间半开区间（对齐 booking admin/list 的口径）。
+         ㉗·续 只列主单（parent_id IS NULL）+ 子查询待确认追加数 pending_appends：
+         追加单不单列一行（避免管理列表噪音），主单行挂"N 条追加待确认"徽标。 -->
     <select id="selectPageAdmin" resultType="com.lab.booking.dto.response.RepairOut">
         SELECT r.id, r.equipment_id,
                e.name AS equipment_name,
@@ -36,13 +41,16 @@
                r.fault_type, r.description, r.priority, r.status,
                r.assignee_id, au.name AS assignee_name,
                r.accept_remark, r.reject_reason, r.repair_result,
-               r.accepted_at, r.completed_at, r.create_time, r.update_time
+               r.accepted_at, r.completed_at, r.create_time, r.update_time,
+               (SELECT COUNT(*) FROM equipment_repair ap
+                 WHERE ap.parent_id = r.id AND ap.status = 5) AS pending_appends
         FROM equipment_repair r
         JOIN equipment e ON r.equipment_id = e.id
         JOIN lab l ON r.lab_id = l.id
         JOIN `user` u ON r.reporter_id = u.id
         LEFT JOIN `user` au ON r.assignee_id = au.id
         <where>
+            AND r.parent_id IS NULL
             <if test="status != null">
                 AND r.status = #{status}
             </if>

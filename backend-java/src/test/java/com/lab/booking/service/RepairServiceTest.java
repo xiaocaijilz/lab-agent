@@ -1,6 +1,7 @@
 package com.lab.booking.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -12,6 +13,7 @@ import com.lab.booking.dto.request.RepairAcceptRequest;
 import com.lab.booking.dto.request.RepairAssignRequest;
 import com.lab.booking.dto.request.RepairCompleteRequest;
 import com.lab.booking.dto.request.RepairCreateRequest;
+import com.lab.booking.dto.request.RepairFaultCountRequest;
 import com.lab.booking.dto.request.RepairProgressRequest;
 import com.lab.booking.dto.request.RepairRejectRequest;
 import com.lab.booking.dto.request.RepairStartRequest;
@@ -59,6 +61,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -150,7 +153,7 @@ class RepairServiceTest {
     }
 
     private static RepairCreateRequest createRequest() {
-        return new RepairCreateRequest(5L, "无法启动", "开机完全无反应", null, List.of(1L, 2L));
+        return new RepairCreateRequest(5L, "无法启动", "开机完全无反应", null, null, List.of(1L, 2L));
     }
 
     @BeforeAll
@@ -187,6 +190,9 @@ class RepairServiceTest {
         lenient().when(equipmentService.restoreFromRepair(5L, 100L)).thenReturn(true);
         // ㉖ detail() 的 pendingBookings 计数：默认 0 条未开始预约
         lenient().when(bookingMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        // ㉗·续 报修侧 count 查询默认 0：submitAppend 防 spam 计数、complete 的
+        // 待确认追加拦截计数（各用例按需覆盖）
+        lenient().when(repairMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
         service = new RepairService(repairMapper, repairLogMapper, equipmentMapper, labMapper,
                 userMapper, fileMapper, bookingMapper, equipmentService, notificationService);
     }
@@ -224,7 +230,7 @@ class RepairServiceTest {
     void submit_设备不存在_404() {
         when(equipmentMapper.selectById(999L)).thenReturn(null);
         assertThatThrownBy(() -> service.submit(
-                new RepairCreateRequest(999L, "无法启动", "开机完全无反应", null, null), REPORTER))
+                new RepairCreateRequest(999L, "无法启动", "开机完全无反应", null, null, null), REPORTER))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("设备不存在");
     }
@@ -260,17 +266,188 @@ class RepairServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // ㉗·续 追加报修单（撞单分流：别人的工单 → 待确认追加；管理员采纳/驳回）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("㉗·续 提交撞他人未结束工单：转追加单（status=5、parent_id=原单），不 400 吞掉")
+    void submit_撞他人转追加_状态5挂原单() {
+        EquipmentRepair open = buildRepair(0); // 别人的待受理工单
+        open.setId(88L);
+        open.setReporterId(8L);
+        when(repairMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(open));
+
+        Result<RepairOut> result = service.submit(createRequest(), REPORTER);
+
+        assertThat(result.code()).isEqualTo(200);
+        assertThat(result.data().getStatus()).isEqualTo(5);
+        assertThat(result.data().getParentId()).isEqualTo(88L);
+        ArgumentCaptor<RepairLog> logCaptor = ArgumentCaptor.forClass(RepairLog.class);
+        verify(repairLogMapper).insert(logCaptor.capture());
+        assertThat(logCaptor.getValue().getNewStatus()).isEqualTo(5);
+        assertThat(logCaptor.getValue().getContent()).contains("#88");
+    }
+
+    @Test
+    @DisplayName("㉗·续 防 spam：同一学生对同一原单已有待确认追加 → 400，不重复骚扰")
+    void submit_防spam_已有待确认追加_400() {
+        EquipmentRepair open = buildRepair(0);
+        open.setId(88L);
+        open.setReporterId(8L);
+        when(repairMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(open));
+        when(repairMapper.selectCount(any(Wrapper.class))).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.submit(createRequest(), REPORTER))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已提交过追加报修");
+        verify(repairMapper, never()).insert(any(EquipmentRepair.class));
+    }
+
+    @Test
+    @DisplayName("㉗·续 采纳追加：合并 fault_count、追加单 5→6、双日志、通知追加学生")
+    void acceptAppend_成功_合并台数_双日志_通知() {
+        EquipmentRepair repair = buildRepair(1); // 已受理
+        repair.setFaultCount(1);
+        EquipmentRepair append = buildRepair(5);
+        append.setId(200L);
+        append.setParentId(100L);
+        append.setFaultCount(1);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectById(200L)).thenReturn(append);
+
+        Result<Void> result = service.acceptAppend(100L, 200L, ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        verify(repairMapper, times(2)).update(isNull(), any());
+        verify(repairLogMapper, times(2)).insert(any(RepairLog.class));
+        verify(notificationService).notifyAppendMerged(eq(append), eq(repair));
+    }
+
+    @Test
+    @DisplayName("㉗·续 采纳追加：合并后超库存（1+2>2）→ 400，不动任何数据")
+    void acceptAppend_超库存_400() {
+        EquipmentRepair repair = buildRepair(1);
+        repair.setFaultCount(1);
+        EquipmentRepair append = buildRepair(5);
+        append.setId(200L);
+        append.setParentId(100L);
+        append.setFaultCount(2);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectById(200L)).thenReturn(append);
+
+        assertThatThrownBy(() -> service.acceptAppend(100L, 200L, ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("超过库存");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗·续 采纳追加：原单待受理/已驳回不可采纳，400 逐态文案")
+    void acceptAppend_原单非受理态_400() {
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(0));
+        assertThatThrownBy(() -> service.acceptAppend(100L, 200L, ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无法采纳追加报修");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗·续 采纳追加：追加单不挂靠本单 → 400")
+    void acceptAppend_追加单不挂本单_400() {
+        EquipmentRepair repair = buildRepair(1);
+        EquipmentRepair append = buildRepair(5);
+        append.setId(200L);
+        append.setParentId(999L);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectById(200L)).thenReturn(append);
+
+        assertThatThrownBy(() -> service.acceptAppend(100L, 200L, ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不挂靠本单");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗·续 确认完成拦截：本单还有待确认追加 → 400，先采纳或驳回")
+    void complete_有待确认追加_拦截400() {
+        EquipmentRepair repair = buildRepair(2); // 维修中
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectCount(any(Wrapper.class))).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.complete(100L,
+                new RepairCompleteRequest("修复完成", null), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("待确认追加");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗·续 驳回主单级联：名下待确认追加单一并 5→4，各自日志与通知")
+    void reject_主单级联驳回追加单() {
+        EquipmentRepair repair = buildRepair(0);
+        EquipmentRepair ap = buildRepair(5);
+        ap.setId(200L);
+        ap.setParentId(100L);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(ap));
+
+        Result<Void> result = service.reject(100L, new RepairRejectRequest("误报"), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        verify(repairMapper, times(2)).update(isNull(), any());
+        verify(repairLogMapper, times(2)).insert(any(RepairLog.class));
+        verify(notificationService).notifyRepairStatus(eq(repair), eq(4));
+        verify(notificationService).notifyRepairStatus(eq(ap), eq(4));
+    }
+
+    @Test
+    @DisplayName("㉗·续 驳回追加单本身：待确认追加（5）可直接驳回，不级联")
+    void reject_追加单本身可驳回() {
+        EquipmentRepair ap = buildRepair(5);
+        when(repairMapper.selectById(100L)).thenReturn(ap);
+
+        Result<Void> result = service.reject(100L, new RepairRejectRequest("信息不足"), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        verify(repairMapper, times(1)).update(isNull(), any());
+        verify(notificationService).notifyRepairStatus(eq(ap), eq(4));
+    }
+
+    @Test
+    @DisplayName("㉗·续 管理端详情：透出追加单列表（含报修人姓名/账号），学生端不透出")
+    void adminDetail_透出追加单列表() {
+        EquipmentRepair repair = buildRepair(1);
+        EquipmentRepair ap = buildRepair(5);
+        ap.setId(200L);
+        ap.setParentId(100L);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+        when(repairMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(ap));
+
+        Result<RepairDetailOut> result = service.adminDetail(100L);
+
+        assertThat(result.code()).isEqualTo(200);
+        assertThat(result.data().appends()).hasSize(1);
+        assertThat(result.data().appends().get(0).getId()).isEqualTo(200L);
+        assertThat(result.data().appends().get(0).getStatus()).isEqualTo(5);
+        assertThat(result.data().appends().get(0).getReporterName()).isEqualTo("测试学生");
+
+        Result<RepairDetailOut> myResult = service.myDetail(100L, REPORTER);
+        assertThat(myResult.data().appends()).isNull();
+    }
+
+    // ------------------------------------------------------------------
     // 受理
     // ------------------------------------------------------------------
 
     @Test
-    @DisplayName("受理成功：默认停用设备；顺序=条件更新→日志→停用→通知")
+    @DisplayName("受理成功：影响台数扣满库存=整型号停用；顺序=条件更新→日志→停用→通知")
     void accept_默认停用设备_流转日志通知() {
         EquipmentRepair repair = buildRepair(0);
         when(repairMapper.selectById(100L)).thenReturn(repair);
 
+        // ㉗·续 扣满库存（2/2）才走整型号下线路径
         Result<RepairAcceptOut> result = service.accept(100L,
-                new RepairAcceptRequest("已收到，安排维修", null, null, null), ADMIN);
+                new RepairAcceptRequest("已收到，安排维修", null, null, null, 2), ADMIN);
 
         assertThat(result.code()).isEqualTo(200);
         assertThat(result.data().equipmentHint()).isNull();
@@ -297,6 +474,21 @@ class RepairServiceTest {
     }
 
     @Test
+    @DisplayName("㉗·续 受理：部分停用（1/2）勾停用也不整型号下线，提示剩余可约")
+    void accept_部分停用_不整型号下线_提示() {
+        EquipmentRepair repair = buildRepair(0);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        Result<RepairAcceptOut> result = service.accept(100L,
+                new RepairAcceptRequest(null, null, null, null, 1), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        verify(equipmentService, never()).disableForRepair(anyLong(), anyLong());
+        assertThat(result.data().equipmentHint()).contains("部分停用").contains("剩余");
+        verify(notificationService).notifyRepairStatus(eq(repair), eq(1));
+    }
+
+    @Test
     @DisplayName("受理：设备本就被人工停用（条件不命中），提示不覆盖停用原因")
     void accept_设备已停用_提示不覆盖() {
         EquipmentRepair repair = buildRepair(0);
@@ -304,7 +496,7 @@ class RepairServiceTest {
         when(equipmentService.disableForRepair(5L, 100L)).thenReturn(false);
 
         Result<RepairAcceptOut> result = service.accept(100L,
-                new RepairAcceptRequest(null, null, null, null), ADMIN);
+                new RepairAcceptRequest(null, null, null, null, 2), ADMIN);
 
         assertThat(result.code()).isEqualTo(200);
         assertThat(result.data().equipmentHint()).contains("停用");
@@ -340,6 +532,144 @@ class RepairServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("刷新");
         verify(notificationService, never()).notifyRepairStatus(any(), anyInt());
+    }
+
+    // ------------------------------------------------------------------
+    // ㉗ 受理：fault_count 影响台数（部分停用）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("㉗ 受理：fault_count 缺省 1（一台报修=一台故障），落库 SET fault_count=1")
+    void accept_faultCount缺省1() {
+        EquipmentRepair repair = buildRepair(0);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        Result<RepairAcceptOut> result = service.accept(100L,
+                new RepairAcceptRequest(null, null, null, null), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(repairMapper).update(isNull(), captor.capture());
+        AbstractWrapper<?, ?, ?> w = (AbstractWrapper<?, ?, ?>) captor.getValue();
+        // set 值在 MP 里急切进参数表（eq 才需要渲染）；status=1 与 fault_count=1
+        // 都是 1——断言"至少两个参数等于 1"证明 fault_count 也 SET 了
+        assertThat(w.getSqlSet()).contains("fault_count");
+        assertThat(w.getParamNameValuePairs().values().stream()
+                .filter(v -> Integer.valueOf(1).equals(v)).count())
+                .as("status=1 与 fault_count=1 两个参数").isGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("㉗ 受理：fault_count 显式传 2（=库存）→ SET fault_count=2，全型号不可约")
+    void accept_faultCount显式传值() {
+        EquipmentRepair repair = buildRepair(0);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        Result<RepairAcceptOut> result = service.accept(100L,
+                new RepairAcceptRequest(null, null, null, null, 2), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(repairMapper).update(isNull(), captor.capture());
+        AbstractWrapper<?, ?, ?> w = (AbstractWrapper<?, ?, ?>) captor.getValue();
+        assertThat(w.getSqlSet()).contains("fault_count");
+        assertThat(w.getParamNameValuePairs()).containsValue(2);
+    }
+
+    @Test
+    @DisplayName("㉗ 受理：fault_count 超库存（3 > 2）→ 400，不落库不通知")
+    void accept_faultCount超库存400() {
+        EquipmentRepair repair = buildRepair(0);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        assertThatThrownBy(() -> service.accept(100L,
+                new RepairAcceptRequest(null, null, null, null, 3), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("影响台数");
+        verify(repairMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyRepairStatus(any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉗ 详情：透出 fault_count 与设备库存（前端受理弹窗 max 与展示用）")
+    void detail_透出faultCount与库存() {
+        EquipmentRepair repair = buildRepair(1); // 已受理
+        repair.setFaultCount(1);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        Result<RepairDetailOut> result = service.adminDetail(100L);
+
+        assertThat(result.code()).isEqualTo(200);
+        assertThat(result.data().faultCount()).isEqualTo(1);
+        assertThat(result.data().equipmentQuantity()).isEqualTo(2);
+    }
+
+    // ------------------------------------------------------------------
+    // ㉗ 调整影响台数（先后发现新故障：管理员可追加，堵 under-count 洞）
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("㉗ 调整台数：已受理/维修中可改，条件更新 SET fault_count + 日志记录旧→新，不通知")
+    void adjustFaultCount_成功_日志不通知() {
+        EquipmentRepair repair = buildRepair(1); // 已受理
+        repair.setFaultCount(1);
+        when(repairMapper.selectById(100L)).thenReturn(repair);
+
+        Result<Void> result = service.adjustFaultCount(100L,
+                new RepairFaultCountRequest(2), ADMIN);
+
+        assertThat(result.code()).isEqualTo(200);
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(repairMapper).update(isNull(), captor.capture());
+        AbstractWrapper<?, ?, ?> w = (AbstractWrapper<?, ?, ?>) captor.getValue();
+        assertThat(w.getSqlSet()).contains("fault_count");
+        assertThat(w.getParamNameValuePairs()).containsValue(2);
+        ArgumentCaptor<RepairLog> logCaptor = ArgumentCaptor.forClass(RepairLog.class);
+        verify(repairLogMapper).insert(logCaptor.capture());
+        assertThat(logCaptor.getValue().getActionType()).isEqualTo("ADJUST_FAULT");
+        assertThat(logCaptor.getValue().getContent()).contains("1 → 2");
+        verify(notificationService, never()).notifyRepairStatus(any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉗ 调整台数：待受理/已完成不可调，400 逐态文案，不落库")
+    void adjustFaultCount_状态不可调400() {
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(0));
+        assertThatThrownBy(() -> service.adjustFaultCount(100L,
+                new RepairFaultCountRequest(2), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无法调整影响台数");
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(3));
+        assertThatThrownBy(() -> service.adjustFaultCount(100L,
+                new RepairFaultCountRequest(2), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无法调整影响台数");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗ 调整台数：超库存（3 > 2）→ 400，不落库")
+    void adjustFaultCount_超库存400() {
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(1));
+
+        assertThatThrownBy(() -> service.adjustFaultCount(100L,
+                new RepairFaultCountRequest(3), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("影响台数需在 1 到库存");
+        verify(repairMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("㉗ 调整台数：条件更新 0 行（并发已流转），400 提示刷新，不记日志")
+    void adjustFaultCount_并发400() {
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(1));
+        when(repairMapper.update(isNull(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.adjustFaultCount(100L,
+                new RepairFaultCountRequest(2), ADMIN))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("刷新");
+        verify(repairLogMapper, never()).insert(any(RepairLog.class));
     }
 
     // ------------------------------------------------------------------
@@ -581,6 +911,21 @@ class RepairServiceTest {
         assertThat(result.data().images()).containsExactly("/uploads/a.png");
         assertThat(result.data().repair().getEquipmentName()).isEqualTo("示波器");
         assertThat(result.data().repair().getStatus()).isEqualTo(1);
+        // ㉖ 默认无未开始预约（lenient 桩返回 0）
+        assertThat(result.data().pendingBookings()).isZero();
+    }
+
+    @Test
+    @DisplayName("㉖ 详情：pendingBookings 透出该设备未开始预约数（受理弹窗波及提示的数据源）")
+    void myDetail_pendingBookings透出() {
+        when(repairMapper.selectById(100L)).thenReturn(buildRepair(1));
+        // 3 条未开始预约（待审核+已通过、日期未到）——受理前管理员要知道自己波及谁
+        when(bookingMapper.selectCount(any(Wrapper.class))).thenReturn(3L);
+
+        Result<RepairDetailOut> result = service.myDetail(100L, REPORTER);
+
+        assertThat(result.code()).isEqualTo(200);
+        assertThat(result.data().pendingBookings()).isEqualTo(3);
     }
 
     @Test
@@ -600,7 +945,7 @@ class RepairServiceTest {
     void listMy_委托分页() {
         RepairOut row = new RepairOut(100L, 5L, "示波器", 1L, "测试实验室",
                 7L, "测试学生", "stu_test", "无法启动", "开机完全无反应", 0, 1,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null);
         Page<RepairOut> page = new Page<>(1, 10);
         page.setRecords(List.of(row));
         page.setTotal(1);

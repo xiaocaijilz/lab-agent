@@ -6,8 +6,12 @@
  *   学生登录（WS 在线）→ 记未读基线 → 造预约 → 离开后台（WS 断开，模拟离线）
  *   → 管理员审核通过（此时推送无在线连接，只落 notification 表）
  *   → API 断言未读 +1、最新一条标题/booking_id 正确、管理员访问 403
- *   → 学生重新登录 → 徽标 = 基线+1 + 弹窗"预约审核通过"（拉取通道补上）
- *   → 点菜单进我的预约 → 徽标清零 + API 断言 DB 未读全部标已读。
+ *   → 学生重新登录 → 徽标分流 +1（㉖：系统首页合计/我的预约各 +1，我的报修
+ *     不动）+ 弹窗"预约审核通过"（拉取通道补上）
+ *   → ㉗·续 徽标持久：点菜单进我的预约徽标仍在（不再"进页即清"）+ 顶部横幅
+ *     "你有 N 条新的预约审核结果"→ 点"知道了"才清预约徽标（报修徽标不受
+ *     影响）+ API 断言 DB 的 booking_review 全部标已读、repair_update 未读
+ *     原样保留。
  *
  * 用法：node C:/Users/86187/.claude/skills/browser-automation/browser.mjs \
  *        http://localhost:5173/login --script ./qa-notify-offline.mjs
@@ -76,8 +80,10 @@ export default async function run(page, ui) {
       if (res.status === 200) booking = res.body?.data
     }
     if (!booking) return { error: '造预约失败（冲突重试 8 次未成）' }
+    const data = unread.body?.data ?? {}
     return {
-      baseline: unread.body?.data?.count ?? -1,
+      // ㉖ 分流：按类型分别记基线（预约审核只动 count/booking，repair 保持不动）
+      baseline: { count: data.count ?? -1, booking: data.booking_count ?? -1, repair: data.repair_count ?? -1 },
       bookingId: booking.id,
       adminUnreadStatus: adminUnread.status,
       adminToken
@@ -86,7 +92,7 @@ export default async function run(page, ui) {
   if (ctx.error) {
     return { allPass: false, checks, error: ctx.error }
   }
-  checks.未读基线可读 = ctx.baseline >= 0
+  checks.未读基线可读 = ctx.baseline.count >= 0 && ctx.baseline.booking >= 0 && ctx.baseline.repair >= 0
 
   // ============ 2. 学生离开后台（模拟离线：清登录态 + 跳登录页） ============
   // 关键细节：路由守卫规则 3 会把"带 token 访问 /login"弹回后台首页——不先清
@@ -126,12 +132,15 @@ export default async function run(page, ui) {
     const items = data.items ?? []
     return {
       count: data.count,
+      booking: data.booking_count,
+      repair: data.repair_count,
       latestTitle: items[0]?.title ?? null,
       latestBookingId: items[0]?.booking_id ?? null,
       latestType: items[0]?.type ?? null
     }
   }, { token: studentToken, bookingId: ctx.bookingId, baseline: ctx.baseline }))
-  checks.离线审核已持久化未读加1 = unreadAfter.count === ctx.baseline + 1
+  checks.离线审核已持久化未读加1 = unreadAfter.count === ctx.baseline.count + 1
+  checks.分类型计数booking加1repair不动 = unreadAfter.booking === ctx.baseline.booking + 1 && unreadAfter.repair === ctx.baseline.repair
   checks.最新未读标题为审核通过 = unreadAfter.latestTitle === '预约审核通过'
   checks.最新未读关联正确预约 = unreadAfter.latestBookingId === ctx.bookingId && unreadAfter.latestType === 'booking_review'
   checks.管理员访问通知接口403 = ctx.adminUnreadStatus === 403
@@ -145,32 +154,54 @@ export default async function run(page, ui) {
     { timeout: 15000 }
   )
   checks.重登弹窗含审核通过文案 = true
-  // ㉔ 起三个入口（系统首页/我的预约/我的报修）都挂 .menu-unread 胶囊
-  const badge = await page.evaluate((expected) => {
-    const contents = [...document.querySelectorAll('.menu-unread')]
-      .filter(x => x.offsetParent !== null)
-      .map(x => x.innerText.trim())
-    return contents.length === 3 && contents.every(t => t === String(expected))
-  }, ctx.baseline + 1)
-  checks.重登徽标为基线加1 = badge
+  // ㉖ 徽标分流：重登拉取后，系统首页=合计基线+1、我的预约=booking 基线+1、
+  // 我的报修必须保持 repair 基线（regression：此前全挂合计，预约通知把
+  // 我的报修也点亮了）
+  const badge = await page.evaluate(({ total, booking, repair }) => {
+    const badge = (label) => {
+      const b = [...document.querySelectorAll('.el-menu-item')]
+        .find(m => m.innerText.includes(label))?.querySelector('.menu-unread')
+      return b && b.offsetParent !== null ? parseInt(b.innerText.trim(), 10) : 0
+    }
+    return badge('系统首页') === total && badge('我的预约') === booking && badge('我的报修') === repair
+  }, { total: ctx.baseline.count + 1, booking: ctx.baseline.booking + 1, repair: ctx.baseline.repair })
+  checks.重登徽标分流加1 = badge
 
-  // ============ 6. 点菜单进我的预约（SPA 路由，不整页刷新）→ 徽标清零 + DB 已读 ============
+  // ============ 6. 点菜单进我的预约（SPA 路由）→ 横幅"知道了"才清预约徽标 + DB 已读 ============
   await step('6-menu-mybooking', async () => {
     await page.locator('.el-menu-item', { hasText: '我的预约' }).click()
     await page.waitForTimeout(1200)
   })
-  const badgeCleared = await page.evaluate(() => {
-    const contents = [...document.querySelectorAll('.menu-unread')].filter(x => x.offsetParent !== null)
-    return contents.length === 0
+  // ㉗·续 徽标持久：进页面不再自动清徽标（旧实现"进页即清"把菜单徽标杀死），
+  // 顶部横幅显式提示未读条数，点"知道了"才清——横幅断言在前，清除断言在后
+  const bannerText = await page.evaluate(() => {
+    const a = [...document.querySelectorAll('.el-alert')].find(x => x.innerText.includes('新的预约审核结果'))
+    return a ? a.innerText.replace(/\n/g, ' ') : ''
   })
-  checks.进我的预约徽标清零 = badgeCleared
+  checks.我的预约顶部横幅提示未读 = bannerText.includes('条新的预约审核结果')
+  // 按钮在标题行右上角（不在横幅里），直接按按钮文案定位
+  await page
+    .locator('button', { hasText: '知道了' })
+    .click()
+  await page.waitForTimeout(1200)
+  const badgeCleared = await page.evaluate(({ repair }) => {
+    const badge = (label) => {
+      const b = [...document.querySelectorAll('.el-menu-item')]
+        .find(m => m.innerText.includes(label))?.querySelector('.menu-unread')
+      return b && b.offsetParent !== null ? parseInt(b.innerText.trim(), 10) : 0
+    }
+    // 我的预约清零；系统首页剩报修未读（合计=repair）；我的报修不动
+    return badge('我的预约') === 0 && badge('系统首页') === repair && badge('我的报修') === repair
+  }, { repair: ctx.baseline.repair })
+  checks.知道了只清预约徽标 = badgeCleared
   const unreadFinal = await page.evaluate(async () => {
     const res = await fetch('/api/notifications/unread', {
       headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }
     }).then(r => r.json().catch(() => null))
-    return res?.data?.count ?? -1
+    return { count: res?.data?.count ?? -1, booking: res?.data?.booking_count ?? -1 }
   })
-  checks.已读标记落库未读归零 = unreadFinal === 0
+  checks.已读落库预约归零 = unreadFinal.booking === 0
+  checks.报修未读不受影响 = unreadFinal.count === ctx.baseline.repair
 
   return {
     allPass: Object.values(checks).every(Boolean),

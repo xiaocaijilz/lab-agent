@@ -45,7 +45,32 @@
         <el-option label="已完成" value="3" />
         <el-option label="已驳回" value="4" />
       </el-select>
+      <!-- ㉗·续 "知道了"按钮放标题行右上角（横幅只留提示文案），有未读才显示 -->
+      <el-button
+        v-if="unreadRepair > 0"
+        type="primary"
+        size="small"
+        style="margin-left: auto"
+        @click="ackRepair"
+      >
+        知道了
+      </el-button>
     </div>
+
+    <!-- ㉗·续 未读横幅：与 mybooking.vue 同款——进入本页不再自动清徽标，
+         横幅显式提示报修进展，点"知道了"才清除（clearUnread('repair_update')
+         只清报修类，不动"我的预约"徽标），横幅随 unreadRepair 归零自动消失 -->
+    <el-alert
+      v-if="unreadRepair > 0"
+      type="info"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 16px"
+    >
+      <template #title>
+        <span>你有 {{ unreadRepair }} 条新的报修进展</span>
+      </template>
+    </el-alert>
 
     <!-- 报修表格：v-loading 在请求期间盖转圈遮罩。
          只显示当前登录用户自己的报修单（后端按 token 过滤），
@@ -113,17 +138,20 @@ import { useNotice } from '@/stores/notice'
 
 const router = useRouter()
 
-// 报修状态五态映射（和管理端 repairadmin.vue 保持同一份文案/颜色，改的时候
+// 报修状态映射（和管理端 repairadmin.vue 保持同一份文案/颜色，改的时候
 // 两处一起改；语义见 backend equipment_repair.status 注释）：
-// 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回
-// 五种状态一眼可区分：待受理=warning 橙（等人接），已受理=primary 蓝（有人接了），
-// 维修中=info dark 深灰（处理中），已完成=success 绿，已驳回=danger 红
+// 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回，5=待确认追加，6=已并入
+// 一眼可区分：待受理=warning 橙（等人接），已受理=primary 蓝（有人接了），
+// 维修中=info dark 深灰（处理中），已完成=success 绿，已驳回=danger 红；
+// ㉗·续 追加单两态用 warning 浅橙（等管理员确认）/ info 灰（已并入结束）
 const STATUS_MAP = {
   0: { text: '待受理', type: 'warning' },
   1: { text: '已受理', type: 'primary' },
   2: { text: '维修中', type: 'info', effect: 'dark' },
   3: { text: '已完成', type: 'success' },
-  4: { text: '已驳回', type: 'danger' }
+  4: { text: '已驳回', type: 'danger' },
+  5: { text: '待确认追加', type: 'warning', effect: 'light' },
+  6: { text: '已并入', type: 'info' }
 }
 
 // 列表三件套：当前页数据 / 总条数 / 加载状态
@@ -194,8 +222,15 @@ onMounted(() => {
 // ⑲/㉕ 人正停在本页时收到报修进展推送 → 列表立刻刷新（状态列当场变色）。
 // 每条通知都是新对象引用，watch(last) 每次推送都会触发；不在本页时组件已卸载，
 // 下次进来自有 onMounted 拉最新数据
-const { last } = useNotice()
+const { last, unreadRepair, clearUnread } = useNotice()
 watch(last, () => {
   loadList()
 })
+
+/** ㉗·续 点"知道了"：显式清除本页对应类型的未读（本地清零 + 落库标记已读），
+ *  菜单上的"我的报修"徽标随之熄灭（clearUnread('repair_update') 只清报修类，
+ *   不动"我的预约"徽标——㉖ 徽标分流） */
+function ackRepair() {
+  clearUnread('repair_update')
+}
 </script>

@@ -391,13 +391,22 @@ class BookingServiceTest {
 
     // ==================== ㉖ 报修联动：repair_open 不变量 + 审批复查（TOCTOU 窗口） ====================
 
-    /** 维修中（status=2）工单夹具：预约侧不变量由"受理后的工单状态"驱动，与停用勾选无关 */
+    /** 维修中（status=2）工单夹具：预约侧不变量由"受理后的工单状态"驱动，与停用勾选无关。
+     *  faultCount=库存（2）→ 全型号不可约（㉗ 起故障台数达到库存才全挡） */
     private static EquipmentRepair activeRepair() {
         EquipmentRepair r = new EquipmentRepair();
         r.setId(7L);
         r.setEquipmentId(5L);
         r.setLabId(1L);
         r.setStatus(2);
+        r.setFaultCount(2);
+        return r;
+    }
+
+    /** ㉗ 部分停用工单夹具：faultCount=1 < 库存 2 → 只占 1 台，其余可约 */
+    private static EquipmentRepair partialRepair() {
+        EquipmentRepair r = activeRepair();
+        r.setFaultCount(1);
         return r;
     }
 
@@ -483,5 +492,73 @@ class BookingServiceTest {
         assertBusinessError(() -> service.approveBooking(42L), 400, "实验室已停用，无法通过该预约");
         verify(bookingMapper, never()).update(any(), any());
         verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    // ==================== ㉗ fault_count 部分停用：故障台数扣库存，扣完才全挡 ====================
+
+    @Test
+    @DisplayName("㉗ checkAvailability：fault=1 < 库存2 → 仍可约，remaining 扣掉维修台数")
+    void partialFaultPassesAvailability() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 0);
+        Result<AvailabilityOut> r = service.checkAvailability(1L, 5L, DATE, "09:00", "10:00", USER);
+        assertThat(r.code()).isEqualTo(200);
+        assertThat(r.data().available()).isTrue();
+        assertThat(r.data().rule()).isEqualTo("ok");
+        assertThat(r.data().remainingQuantity()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("㉗ checkAvailability：fault=1 + 剩余被约满 → rule=equip_full，reason 带维修中台数")
+    void partialFaultExhaustedBlocksAvailability() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 1); // equCount=1 >= 有效库存 2-1
+        Result<AvailabilityOut> r = service.checkAvailability(1L, 5L, DATE, "09:00", "10:00", USER);
+        assertThat(r.code()).isEqualTo(200);
+        assertThat(r.data().available()).isFalse();
+        assertThat(r.data().rule()).isEqualTo("equip_full");
+        assertThat(r.data().reason()).contains("库存 2 台", "1 台维修中");
+        assertThat(r.data().remainingQuantity()).isZero();
+    }
+
+    @Test
+    @DisplayName("㉗ createBooking：fault=1 + 剩余被约满 → 400（锁内 c1 数学），文案带维修台数")
+    void partialFaultExhaustedBlocksCreateBooking() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 1);
+        assertBusinessError(() -> service.createBooking(equipRequest(), USER), 400,
+                "已被约满（库存 2 台，其中 1 台维修中）");
+    }
+
+    @Test
+    @DisplayName("㉗ createBooking：fault=1 且有余量 → 200 正常落库")
+    void partialFaultAllowsCreateBooking() {
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 0);
+        Result<BookingOut> r = service.createBooking(equipRequest(), USER);
+        assertThat(r.code()).isEqualTo(200);
+        verify(bookingMapper).insert(any(Booking.class));
+    }
+
+    @Test
+    @DisplayName("㉗ approveBooking 复查：部分停用后余量不足 → 400（TOCTOU 数学复查）")
+    void approveBlockedByPartialFaultOverflow() {
+        when(bookingMapper.selectById(42L)).thenReturn(equipmentPendingBooking());
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 2); // 该时段有效预约（含本单）=2 > 有效库存 1
+        assertBusinessError(() -> service.approveBooking(42L), 400, "无法通过该预约");
+        verify(bookingMapper, never()).update(any(), any());
+        verify(notificationService, never()).notifyReviewResult(any(Booking.class), anyInt());
+    }
+
+    @Test
+    @DisplayName("㉗ approveBooking 复查：部分停用但余量足够 → 200 正常通过")
+    void approvePassesWithPartialFaultRoom() {
+        when(bookingMapper.selectById(42L)).thenReturn(equipmentPendingBooking());
+        when(repairService.findActiveByEquipment(5L)).thenReturn(partialRepair());
+        stubConflictCounts(0, 0, 0, 1); // 1 <= 有效库存 1
+        assertThat(service.approveBooking(42L).code()).isEqualTo(200);
+        verify(bookingMapper).update(any(), any());
+        verify(notificationService).notifyReviewResult(any(Booking.class), anyInt());
     }
 }

@@ -49,6 +49,10 @@ public class NotificationService {
     /** 未读列表最多返回条数（登录弹窗只展示最新一条，其余留给未来的通知中心） */
     private static final int UNREAD_LIMIT = 5;
 
+    /** ㉖ 通知类型常量：与 notification.type 列、WS payload type 一一对应 */
+    public static final String TYPE_BOOKING_REVIEW = "booking_review";
+    public static final String TYPE_REPAIR_UPDATE = "repair_update";
+
     private final NotifyWebSocketHandler handler;
     private final NotificationMapper notificationMapper;
     private final LabMapper labMapper;
@@ -89,6 +93,18 @@ public class NotificationService {
 
         persistRepair(repair, text);
         pushRepair(repair, newStatus, text);
+    }
+
+    /**
+     * ㉗·续 追加报修被采纳通知：追加单本人收到"已并入原单 #N"。
+     * 复用 ㉓ 双通道（notification 行 type=repair_update + WS 推送），
+     * 状态传 6=已并入；通知挂了两步各自 try/catch，不拖垮采纳流转。
+     */
+    public void notifyAppendMerged(EquipmentRepair append, EquipmentRepair parent) {
+        RepairText text = buildAppendMergedText(append, parent);
+
+        persistRepair(append, text);
+        pushRepair(append, 6, text);
     }
 
     /** 文案组装结果：正文 + WS payload 里的三个名称字段（查询失败全部空串兜底） */
@@ -212,15 +228,42 @@ public class NotificationService {
         }
     }
 
-    /** 报修状态 → 中文（通知文案用；1=已受理 2=维修中 3=已完成 4=已驳回） */
+    /** 报修状态 → 中文（通知文案用；1=已受理 2=维修中 3=已完成 4=已驳回 6=已并入） */
     private static String repairStateName(int status) {
         return switch (status) {
             case 1 -> "已受理";
             case 2 -> "维修中";
             case 3 -> "已完成";
             case 4 -> "已驳回";
+            case 5 -> "待确认追加";
+            case 6 -> "已并入";
             default -> "状态更新";
         };
+    }
+
+    /** ㉗·续 追加采纳通知文案：说明并入哪张原单；查询失败兜底空文案，绝不外抛 */
+    private RepairText buildAppendMergedText(EquipmentRepair append, EquipmentRepair parent) {
+        try {
+            String equipmentName = "";
+            Equipment equipment = equipmentMapper.selectById(append.getEquipmentId());
+            if (equipment != null) {
+                equipmentName = equipment.getName();
+            }
+            String labName = "";
+            Lab lab = labMapper.selectById(append.getLabId());
+            if (lab != null) {
+                labName = lab.getName();
+            }
+            String title = "追加报修已并入";
+            String message = "你在「" + labName + "」设备「" + equipmentName + "」的追加报修"
+                    + "（单 #" + append.getId() + "）已被管理员采纳，已合并进报修单 #"
+                    + parent.getId() + "，可到「我的报修」查看进展";
+            return new RepairText(title, message, equipmentName, labName);
+        } catch (Exception e) {
+            log.warn("追加采纳通知文案组装失败（不影响采纳结果）: appendId={}, error={}",
+                    append.getId(), e.getMessage());
+            return new RepairText("追加报修已并入", "", "", "");
+        }
     }
 
     /** ⑲ 实时推送：学生在线秒达；离线时 pushToUser 返回 0（debug 日志，属正常） */
@@ -245,28 +288,48 @@ public class NotificationService {
     }
 
     /**
-     * ㉓ 学生未读通知：count = 全部未读数（菜单徽标），items = 最新至多 5 条。
-     * 按 id 倒序取"最新"——id 自增即时间序，不需要按 create_time 排序再建索引。
+     * ㉓ 学生未读通知：count = 全部未读数（首页徽标=消息总入口）、
+     * bookingCount/repairCount = 分类型未读（我的预约/我的报修各亮各的——
+     * ㉖ 徽标分流修复：此前三菜单共用总计数，预约审核通知也会点亮"我的报修"），
+     * items = 最新至多 5 条。按 id 倒序取"最新"——id 自增即时间序。
      */
     public UnreadNotificationsOut unreadFor(Long userId) {
-        LambdaQueryWrapper<Notification> base = new LambdaQueryWrapper<Notification>()
-                .eq(Notification::getUserId, userId)
-                .eq(Notification::getReadFlag, 0);
-        Long count = notificationMapper.selectCount(base);
+        Long count = notificationMapper.selectCount(unreadBase(userId));
+        Long bookingCount = notificationMapper.selectCount(
+                unreadBase(userId).eq(Notification::getType, TYPE_BOOKING_REVIEW));
+        Long repairCount = notificationMapper.selectCount(
+                unreadBase(userId).eq(Notification::getType, TYPE_REPAIR_UPDATE));
         List<NoticeItem> items = notificationMapper
-                .selectList(base.orderByDesc(Notification::getId).last("LIMIT " + UNREAD_LIMIT))
+                .selectList(unreadBase(userId).orderByDesc(Notification::getId).last("LIMIT " + UNREAD_LIMIT))
                 .stream()
                 .map(n -> new NoticeItem(n.getId(), n.getType(), n.getBookingId(), n.getRepairId(),
                         n.getTitle(), n.getMessage(), n.getCreateTime()))
                 .toList();
-        return new UnreadNotificationsOut(count == null ? 0 : count.intValue(), items);
+        return new UnreadNotificationsOut(
+                count == null ? 0 : count.intValue(),
+                bookingCount == null ? 0 : bookingCount.intValue(),
+                repairCount == null ? 0 : repairCount.intValue(),
+                items);
     }
 
-    /** ㉓ 全部标记已读（学生进首页/我的预约 = 看过了）。幂等：只更新未读行 */
-    public void markAllRead(Long userId) {
-        notificationMapper.update(null, new LambdaUpdateWrapper<Notification>()
+    /** 未读查询公共条件（每次调用返回新 wrapper——wrapper 有状态，不复用不 clone） */
+    private static LambdaQueryWrapper<Notification> unreadBase(Long userId) {
+        return new LambdaQueryWrapper<Notification>()
+                .eq(Notification::getUserId, userId)
+                .eq(Notification::getReadFlag, 0);
+    }
+
+    /** ㉓/㉖ 标记已读（学生进对应页面 = 看过了）。type 为空 = 全部（首页）；
+     *  指定 type 只清该类型（进我的预约只清审核通知，报修徽标不受影响）。
+     *  幂等：只更新未读行 */
+    public void markAllRead(Long userId, String type) {
+        LambdaUpdateWrapper<Notification> update = new LambdaUpdateWrapper<Notification>()
                 .eq(Notification::getUserId, userId)
                 .eq(Notification::getReadFlag, 0)
-                .set(Notification::getReadFlag, 1));
+                .set(Notification::getReadFlag, 1);
+        if (type != null && !type.isBlank()) {
+            update.eq(Notification::getType, type);
+        }
+        notificationMapper.update(null, update);
     }
 }

@@ -27,6 +27,10 @@ public class EquipmentOut {
     private Integer status;
     /** ㉕ 停用原因：报修单ID=报修停用；NULL=人工停用或未停用（前端"维修中"标签数据源） */
     private Long disableReason;
+    /** ㉗·续 维修中台数：该设备未结束工单（已受理/维修中）的 fault_count。
+     *  0=无维修中台数。学生/管理两端列表共用：展示"部分停用（X 台维修中）"
+     *  徽标 + 预约按钮禁用条件（quantity - repairFaultCount <= 0 才禁）。 */
+    private Integer repairFaultCount;
     private LocalDateTime createTime;
 
     public EquipmentOut() {
@@ -164,6 +168,14 @@ public class EquipmentOut {
 
     public void setDisableReason(Long disableReason) {
         this.disableReason = disableReason;
+    }
+
+    public Integer getRepairFaultCount() {
+        return repairFaultCount;
+    }
+
+    public void setRepairFaultCount(Integer repairFaultCount) {
+        this.repairFaultCount = repairFaultCount;
     }
 
     public LocalDateTime getCreateTime() {

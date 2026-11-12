@@ -92,12 +92,16 @@
       </el-table-column>
       <!-- 说明：超长时单行省略 + 鼠标悬停气泡看全文 -->
       <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
-      <!-- 状态：1=正常、0=停用（和 models/equipment.py 的字段注释约定一致） -->
-      <el-table-column label="状态" width="90" align="center">
+      <!-- 状态：1=正常、0=停用。㉗·续 三元展示——有未结束工单的维修中台数
+           （repair_fault_count>0）显示"部分停用（X 台维修中）"，与学生端同一
+           事实源；全坏/人工停用才整型号"停用" -->
+      <el-table-column label="状态" min-width="150" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 1 ? 'success' : 'info'">
-            {{ row.status === 1 ? '正常' : '停用' }}
+          <el-tag v-if="row.status !== 1" type="info">停用</el-tag>
+          <el-tag v-else-if="(row.repair_fault_count ?? 0) > 0" type="warning">
+            部分停用（{{ row.repair_fault_count }} 台维修中）
           </el-tag>
+          <el-tag v-else type="success">正常</el-tag>
         </template>
       </el-table-column>
       <!-- 创建时间：后端 ISO 串 "2026-10-19T12:34:56" → "2026-10-19 12:34:56" -->

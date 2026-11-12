@@ -144,13 +144,15 @@ const route = useRoute()
 const router = useRouter()
 const repairId = route.params.id
 
-// 状态五态映射（和 myrepair.vue 同一份，改的时候两处一起改）
+// 状态映射（和 myrepair.vue 同一份，改的时候两处一起改；含 5/6 追加单两态）
 const STATUS_MAP = {
   0: { text: '待受理', type: 'warning' },
   1: { text: '已受理', type: 'primary' },
   2: { text: '维修中', type: 'info', effect: 'dark' },
   3: { text: '已完成', type: 'success' },
-  4: { text: '已驳回', type: 'danger' }
+  4: { text: '已驳回', type: 'danger' },
+  5: { text: '待确认追加', type: 'warning', effect: 'light' },
+  6: { text: '已并入', type: 'info' }
 }
 
 // 时间线动作映射：action_type → 中文 + 节点颜色
@@ -162,7 +164,9 @@ const ACTION_MAP = {
   ASSIGN: { text: '分配维修负责人', type: 'primary' },
   START: { text: '开始维修', type: 'warning' },
   PROGRESS: { text: '维修进度', type: 'info' },
-  COMPLETE: { text: '维修完成', type: 'success' }
+  COMPLETE: { text: '维修完成', type: 'success' },
+  ADJUST_FAULT: { text: '调整影响台数', type: 'info' },
+  MERGE_APPEND: { text: '采纳追加报修', type: 'primary' }
 }
 
 const repair = ref(null)

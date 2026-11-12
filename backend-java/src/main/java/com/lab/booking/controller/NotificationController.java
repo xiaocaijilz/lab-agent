@@ -8,6 +8,7 @@ import com.lab.booking.ws.NotificationService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -36,9 +37,14 @@ public class NotificationController {
         return Result.success(notificationService.unreadFor(UserContext.get().getId()));
     }
 
+    /**
+     * 标记已读：type 可选（booking_review / repair_update），缺省 = 全部。
+     * ㉖ 徽标分流：进我的预约只清审核通知、进我的报修只清报修通知，
+     * 另一类徽标不受影响；进首页（总入口）清全部。
+     */
     @PostMapping("/read-all")
-    public Result<Void> readAll() {
-        notificationService.markAllRead(UserContext.get().getId());
+    public Result<Void> readAll(@RequestParam(required = false) String type) {
+        notificationService.markAllRead(UserContext.get().getId(), type);
         return Result.success();
     }
 }

@@ -1,6 +1,7 @@
 package com.lab.booking.ws;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lab.booking.dto.response.UnreadNotificationsOut;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -217,15 +219,28 @@ class NotificationServiceTest {
     }
 
     @Test
-    @DisplayName("未读查询：count=全量未读数，items=最新5条倒序")
+    @DisplayName("未读查询：count=全量、bookingCount/repairCount 按 type 分流，items=最新5条倒序")
     void unreadForCountAndLatest() {
-        when(notificationMapper.selectCount(any(Wrapper.class))).thenReturn(7L);
+        // 三条 count 用参数值区分（type 是占位符参数，不在 SQL 片段里）。
+        // 注意：mock 路径不会执行 SQL，而 MP 的 eq 参数是 SQL 渲染时才合并进
+        // paramNameValuePairs 的——断言前先手动 getSqlSegment() 触发一次渲染。
+        // 无 type=全量 7；booking_review 5；repair_update 2
+        when(notificationMapper.selectCount(any(Wrapper.class))).thenAnswer(inv -> {
+            AbstractWrapper<?, ?, ?> w = (AbstractWrapper<?, ?, ?>) inv.getArgument(0);
+            w.getSqlSegment();
+            Map<String, Object> params = w.getParamNameValuePairs();
+            if (params.containsValue("booking_review")) return 5L;
+            if (params.containsValue("repair_update")) return 2L;
+            return 7L;
+        });
         when(notificationMapper.selectList(any(Wrapper.class))).thenReturn(List.of(
                 row(103L, "预约审核通过", "最新", 0),
                 row(102L, "预约审核未通过", "次新", 0),
                 row(101L, "预约审核通过", "更早", 0)));
         UnreadNotificationsOut out = service.unreadFor(7L);
         assertThat(out.count()).isEqualTo(7);
+        assertThat(out.bookingCount()).isEqualTo(5);
+        assertThat(out.repairCount()).isEqualTo(2);
         assertThat(out.items()).hasSize(3);
         assertThat(out.items().get(0)).isEqualTo(
                 new com.lab.booking.dto.response.NoticeItem(
@@ -234,19 +249,42 @@ class NotificationServiceTest {
     }
 
     @Test
-    @DisplayName("未读查询：没有未读 → count=0、items 空列表（不是 null）")
+    @DisplayName("未读查询：没有未读 → 三个计数全 0、items 空列表（不是 null）")
     void unreadForEmpty() {
         when(notificationMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
         when(notificationMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
         UnreadNotificationsOut out = service.unreadFor(7L);
         assertThat(out.count()).isZero();
+        assertThat(out.bookingCount()).isZero();
+        assertThat(out.repairCount()).isZero();
         assertThat(out.items()).isEmpty();
     }
 
     @Test
-    @DisplayName("标记已读：调用 update(null, wrapper)（部分更新，null 实体合法）")
+    @DisplayName("标记已读：type 缺省 = 全部（wrapper 参数里没有 type 值，部分更新 null 实体合法）")
     void markAllReadCallsUpdateWithNullEntity() {
-        service.markAllRead(7L);
-        verify(notificationMapper).update(eq(null), any(Wrapper.class));
+        service.markAllRead(7L, null);
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(notificationMapper).update(eq(null), captor.capture());
+        AbstractWrapper<?, ?, ?> noTypeWrapper = (AbstractWrapper<?, ?, ?>) captor.getValue();
+        noTypeWrapper.getSqlSegment(); // 渲染后 eq 参数才进 map（见 unreadForCountAndLatest 注释）
+        Map<String, Object> noTypeParams = noTypeWrapper.getParamNameValuePairs();
+        assertThat(noTypeParams).doesNotContainValue("repair_update");
+        assertThat(noTypeParams).doesNotContainValue("booking_review");
+    }
+
+    @Test
+    @DisplayName("㉖ 标记已读：type=repair_update 只清报修通知（参数带 type 值；空白视同全部）")
+    void markAllReadByTypeFiltersSql() {
+        service.markAllRead(7L, "repair_update");
+        ArgumentCaptor<Wrapper> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(notificationMapper).update(eq(null), captor.capture());
+        AbstractWrapper<?, ?, ?> repairWrapper = (AbstractWrapper<?, ?, ?>) captor.getValue();
+        repairWrapper.getSqlSegment();
+        assertThat(repairWrapper.getParamNameValuePairs())
+                .containsValue("repair_update");
+        // 空白 type 视同全部（前端传参容错）
+        service.markAllRead(7L, "  ");
+        verify(notificationMapper, times(2)).update(eq(null), any(Wrapper.class));
     }
 }

@@ -10,6 +10,7 @@ import com.lab.booking.dto.request.RepairAcceptRequest;
 import com.lab.booking.dto.request.RepairAssignRequest;
 import com.lab.booking.dto.request.RepairCompleteRequest;
 import com.lab.booking.dto.request.RepairCreateRequest;
+import com.lab.booking.dto.request.RepairFaultCountRequest;
 import com.lab.booking.dto.request.RepairProgressRequest;
 import com.lab.booking.dto.request.RepairRejectRequest;
 import com.lab.booking.dto.request.RepairStartRequest;
@@ -71,6 +72,11 @@ public class RepairService {
     static final int ST_IN_PROGRESS = 2;
     static final int ST_COMPLETED = 3;
     static final int ST_REJECTED = 4;
+    /** ㉗·续 追加报修单专属状态：5=待确认追加（学生撞他人未结束工单转的单），
+     *  6=已并入（管理员采纳，fault_count 已合并进原单，结束态）。
+     *  5/6 不带入 uk_open_equip 生成列（只有 0/1/2 占位），不占工单名额 */
+    static final int ST_APPEND_PENDING = 5;
+    static final int ST_APPEND_MERGED = 6;
 
     /** 日志动作类型（repair_log.action_type） */
     static final String ACT_SUBMIT = "SUBMIT";
@@ -80,6 +86,9 @@ public class RepairService {
     static final String ACT_START = "START";
     static final String ACT_PROGRESS = "PROGRESS";
     static final String ACT_COMPLETE = "COMPLETE";
+    static final String ACT_ADJUST_FAULT = "ADJUST_FAULT";
+    /** ㉗·续 采纳追加报修（原单 fault_count 合并 + 追加单 5→6，双单各记一条） */
+    static final String ACT_MERGE_APPEND = "MERGE_APPEND";
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
@@ -113,17 +122,32 @@ public class RepairService {
     // ------------------------------------------------------------------
 
     /** 提交报修：新单一律待受理（0）。不自动停用设备——报修可能只是咨询，
-     *  是否停用由管理员受理时判断（文档 6.2） */
+     *  是否停用由管理员受理时判断（文档 6.2）。
+     *  ㉗·续 追加报修单：撞上"别人的"未结束工单时不再 400 吞掉——转成待确认
+     *  追加单（5）挂到原单下，管理员在原单详情采纳（fault_count 合并）或驳回；
+     *  撞上自己的工单维持原 400（同一人重复报修没有新信息量）。 */
     @Transactional
     public Result<RepairOut> submit(RepairCreateRequest data, User reporter) {
         Equipment equipment = equipmentMapper.selectById(data.equipmentId());
         if (equipment == null) {
             throw new BusinessException(404, "设备不存在");
         }
-        // 一设备一未结束工单：前置友好提示（唯一索引是并发兜底，见 catch）
+
+        // ㉗·续 影响台数：学生发现坏了多少台填多少（缺省 1），上限=设备库存。
+        // 撞工单转追加单时，这个数是管理员采纳时合并进原单的台数
+        int faultCount = data.faultCount() != null ? data.faultCount() : 1;
+        int quantity = equipment.getQuantity() != null ? equipment.getQuantity() : 0;
+        if (faultCount < 1 || faultCount > quantity) {
+            throw new BusinessException(400, "影响台数需在 1 到库存（" + quantity + " 台）之间");
+        }
+
+        // 一设备一未结束工单：撞单分流（见方法注释）
         EquipmentRepair existing = findOpenByEquipment(data.equipmentId());
         if (existing != null) {
-            throw new BusinessException(400, duplicateMessage(existing));
+            if (existing.getReporterId().equals(reporter.getId())) {
+                throw new BusinessException(400, duplicateMessage(existing));
+            }
+            return Result.success(submitAppend(data, equipment, reporter, existing, faultCount));
         }
 
         EquipmentRepair repair = new EquipmentRepair();
@@ -133,6 +157,7 @@ public class RepairService {
         repair.setFaultType(data.faultType());
         repair.setDescription(data.description());
         repair.setPriority(data.priority() != null ? data.priority() : 0);
+        repair.setFaultCount(faultCount); // ㉗ 学生填的台数；受理时管理员可再改
         repair.setStatus(ST_PENDING);
         try {
             repairMapper.insert(repair);
@@ -141,6 +166,9 @@ public class RepairService {
             // 事务已被标记回滚？本方法捕获异常不向外抛，Spring 不标记回滚，
             // 下面的查询在事务内完成、正常返回
             EquipmentRepair winner = findOpenByEquipment(data.equipmentId());
+            if (winner != null && !winner.getReporterId().equals(reporter.getId())) {
+                return Result.success(submitAppend(data, equipment, reporter, winner, faultCount));
+            }
             throw new BusinessException(400, duplicateMessage(winner));
         }
 
@@ -159,6 +187,48 @@ public class RepairService {
                 labNameOf(repair.getLabId()), reporter.getName(), reporter.getAccount(), null));
     }
 
+    /**
+     * ㉗·续 撞他人未结束工单 → 转"待确认追加"单（5）挂到原单下。
+     * 防 spam：同一学生对同一原单最多一张待确认追加（已并入/已驳回后
+     * 可再提交——管理员已经处理过，不是重复骚扰）。
+     */
+    private RepairOut submitAppend(RepairCreateRequest data, Equipment equipment,
+            User reporter, EquipmentRepair parent, int faultCount) {
+        long pending = repairMapper.selectCount(new LambdaQueryWrapper<EquipmentRepair>()
+                .eq(EquipmentRepair::getParentId, parent.getId())
+                .eq(EquipmentRepair::getReporterId, reporter.getId())
+                .eq(EquipmentRepair::getStatus, ST_APPEND_PENDING));
+        if (pending > 0) {
+            throw new BusinessException(400, "你已提交过追加报修（待管理员确认），请勿重复提交");
+        }
+
+        EquipmentRepair append = new EquipmentRepair();
+        append.setEquipmentId(data.equipmentId());
+        append.setLabId(equipment.getLabId());
+        append.setReporterId(reporter.getId());
+        append.setFaultType(data.faultType());
+        append.setDescription(data.description());
+        append.setPriority(data.priority() != null ? data.priority() : 0);
+        append.setFaultCount(faultCount);
+        append.setStatus(ST_APPEND_PENDING);
+        append.setParentId(parent.getId());
+        repairMapper.insert(append);
+
+        if (data.fileIds() != null && !data.fileIds().isEmpty()) {
+            fileMapper.update(null, new LambdaUpdateWrapper<FileEntity>()
+                    .in(FileEntity::getId, data.fileIds())
+                    .eq(FileEntity::getUploaderId, reporter.getId())
+                    .isNull(FileEntity::getRepairId)
+                    .set(FileEntity::getRepairId, append.getId())
+                    .set(FileEntity::getUpdateTime, LocalDateTime.now()));
+        }
+
+        insertLog(append.getId(), reporter.getId(), ACT_SUBMIT, null, ST_APPEND_PENDING,
+                "追加报修（挂靠报修单 #" + parent.getId() + "）");
+        return toOut(append, equipment.getName(), labNameOf(append.getLabId()),
+                reporter.getName(), reporter.getAccount(), null);
+    }
+
     /** 我的报修列表（本人归属由 reporter_id 过滤，天然无越权） */
     public Result<PageData<RepairOut>> listMy(long page, long pageSize, Integer status, User user) {
         IPage<RepairOut> p = repairMapper.selectPageMy(new Page<>(page, pageSize), user.getId(), status);
@@ -171,7 +241,7 @@ public class RepairService {
         if (repair == null || !repair.getReporterId().equals(user.getId())) {
             throw new BusinessException(404, "报修单不存在");
         }
-        return Result.success(detail(repair));
+        return Result.success(detail(repair, false));
     }
 
     // ------------------------------------------------------------------
@@ -205,7 +275,7 @@ public class RepairService {
         if (repair == null) {
             throw new BusinessException(404, "报修单不存在");
         }
-        return Result.success(detail(repair));
+        return Result.success(detail(repair, true));
     }
 
     /** 管理页顶部四态统计 */
@@ -229,11 +299,20 @@ public class RepairService {
             assigneeName = assignee.getName();
         }
 
+        // ㉗ 影响台数：缺省 1，上限=设备库存（部分停用；扣满即整型号不可约）
+        int faultCount = data.faultCount() != null ? data.faultCount() : 1;
+        Equipment equipment = equipmentMapper.selectById(repair.getEquipmentId());
+        int quantity = equipment != null ? equipment.getQuantity() : 0;
+        if (faultCount < 1 || faultCount > quantity) {
+            throw new BusinessException(400, "影响台数需在 1 到库存（" + quantity + " 台）之间");
+        }
+
         LocalDateTime now = LocalDateTime.now();
         LambdaUpdateWrapper<EquipmentRepair> uw = new LambdaUpdateWrapper<EquipmentRepair>()
                 .eq(EquipmentRepair::getId, repairId)
                 .eq(EquipmentRepair::getStatus, ST_PENDING)
                 .set(EquipmentRepair::getStatus, ST_ACCEPTED)
+                .set(EquipmentRepair::getFaultCount, faultCount)
                 .set(EquipmentRepair::getAcceptedAt, now)
                 .set(EquipmentRepair::getUpdateTime, now);
         if (data.acceptRemark() != null && !data.acceptRemark().isBlank()) {
@@ -250,32 +329,64 @@ public class RepairService {
         insertLog(repairId, operator.getId(), ACT_ACCEPT, ST_PENDING, ST_ACCEPTED, data.acceptRemark());
 
         // 设备停用联动（默认勾选）：只有"当前可用的设备"才被本单置停用——
-        // 设备本就被人工停着时不覆盖 disable_reason（谁停的谁负责恢复）
+        // 设备本就被人工停着时不覆盖 disable_reason（谁停的谁负责恢复）。
+        // ㉗·续 部分停用联动：只有影响台数扣满库存（fault_count >= quantity，
+        // 整型号都坏）才整型号下线；部分停用时设备状态不动，剩余台数照常可约
+        //（预约侧由 fault_count 数学接管），列表展示用派生字段"部分停用"徽标。
         String hint = null;
-        if (data.disableEquipment() == null || data.disableEquipment()) {
+        if ((data.disableEquipment() == null || data.disableEquipment()) && faultCount >= quantity) {
             if (!equipmentService.disableForRepair(repair.getEquipmentId(), repairId)) {
                 hint = "注意：设备当前已处于停用状态（停用原因非本单），本单不改变设备状态";
             }
+        } else if ((data.disableEquipment() == null || data.disableEquipment()) && faultCount < quantity) {
+            hint = "部分停用：该型号库存 " + quantity + " 台、影响 " + faultCount
+                    + " 台，未整型号下线，剩余台数照常可约";
         }
 
         notificationService.notifyRepairStatus(repair, ST_ACCEPTED);
         return Result.success(new RepairAcceptOut(repairId, hint));
     }
 
-    /** 驳回：待受理（0）→ 已驳回（4）。原因必填（DTO 校验），不碰设备、不删记录 */
+    /** 驳回：待受理（0）→ 已驳回（4）；待确认追加（5）→ 已驳回（4）。
+     *  原因必填（DTO 校验），不碰设备、不删记录。
+     *  ㉗·续 驳回主单时级联驳回其名下待确认追加单——主单不复存在，
+     *  追加单失去挂靠依据，不能留在"待确认"里卡死管理员 */
     @Transactional
     public Result<Void> reject(Long repairId, RepairRejectRequest data, User operator) {
         EquipmentRepair repair = mustFind(repairId);
-        requireStatus(repair, ST_PENDING, "驳回");
+        boolean isAppend = repair.getStatus() != null && repair.getStatus() == ST_APPEND_PENDING;
+        if (!isAppend) {
+            requireStatus(repair, ST_PENDING, "驳回");
+        }
 
         concurrentGuard(repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
                 .eq(EquipmentRepair::getId, repairId)
-                .eq(EquipmentRepair::getStatus, ST_PENDING)
+                .eq(EquipmentRepair::getStatus, isAppend ? ST_APPEND_PENDING : ST_PENDING)
                 .set(EquipmentRepair::getStatus, ST_REJECTED)
                 .set(EquipmentRepair::getRejectReason, data.rejectReason())
                 .set(EquipmentRepair::getUpdateTime, LocalDateTime.now())), "驳回");
 
-        insertLog(repairId, operator.getId(), ACT_REJECT, ST_PENDING, ST_REJECTED, data.rejectReason());
+        insertLog(repairId, operator.getId(), ACT_REJECT,
+                isAppend ? ST_APPEND_PENDING : ST_PENDING, ST_REJECTED, data.rejectReason());
+
+        // 驳回主单级联：名下待确认追加单一并驳回（连同日志与通知，追加学生有知情权）
+        if (!isAppend) {
+            List<EquipmentRepair> appends = repairMapper.selectList(new LambdaQueryWrapper<EquipmentRepair>()
+                    .eq(EquipmentRepair::getParentId, repairId)
+                    .eq(EquipmentRepair::getStatus, ST_APPEND_PENDING));
+            for (EquipmentRepair ap : appends) {
+                repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
+                        .eq(EquipmentRepair::getId, ap.getId())
+                        .eq(EquipmentRepair::getStatus, ST_APPEND_PENDING)
+                        .set(EquipmentRepair::getStatus, ST_REJECTED)
+                        .set(EquipmentRepair::getRejectReason, "原报修单 #" + repairId + " 已驳回")
+                        .set(EquipmentRepair::getUpdateTime, LocalDateTime.now()));
+                insertLog(ap.getId(), operator.getId(), ACT_REJECT, ST_APPEND_PENDING,
+                        ST_REJECTED, "原报修单 #" + repairId + " 已驳回，追加单随之驳回");
+                notificationService.notifyRepairStatus(ap, ST_REJECTED);
+            }
+        }
+
         notificationService.notifyRepairStatus(repair, ST_REJECTED);
         return Result.success();
     }
@@ -328,12 +439,96 @@ public class RepairService {
         return Result.success();
     }
 
+    /** ㉗ 调整影响台数：仅已受理/维修中可调（待受理在受理时填；结束态不可改）。
+     *  先后发现新故障（同型号第二台也坏了）时管理员追加台数——预约侧有效库存
+     *  立即按新值扣减，堵"受理后第二台才坏 → fault_count 少算"的 under-count 洞。
+     *  不流转状态、不通知（台数调整不改学生可见的处理状态），记 ADJUST_FAULT 日志 */
+    @Transactional
+    public Result<Void> adjustFaultCount(Long repairId, RepairFaultCountRequest data, User operator) {
+        EquipmentRepair repair = mustFind(repairId);
+        requireStatusIn(repair, "调整影响台数");
+
+        int newCount = data.faultCount() != null ? data.faultCount() : 1;
+        Equipment equipment = equipmentMapper.selectById(repair.getEquipmentId());
+        int quantity = equipment != null ? equipment.getQuantity() : 0;
+        if (newCount < 1 || newCount > quantity) {
+            throw new BusinessException(400, "影响台数需在 1 到库存（" + quantity + " 台）之间");
+        }
+
+        int oldCount = repair.getFaultCount() != null ? repair.getFaultCount() : 1;
+        concurrentGuard(repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
+                .eq(EquipmentRepair::getId, repairId)
+                .in(EquipmentRepair::getStatus, ST_ACCEPTED, ST_IN_PROGRESS)
+                .set(EquipmentRepair::getFaultCount, newCount)
+                .set(EquipmentRepair::getUpdateTime, LocalDateTime.now())), "调整影响台数");
+
+        insertLog(repairId, operator.getId(), ACT_ADJUST_FAULT, null, null,
+                "影响台数：" + oldCount + " → " + newCount);
+        return Result.success();
+    }
+
+    /** ㉗·续 采纳追加报修：原单须已受理/维修中（1/2），追加单须待确认（5）。
+     *  合并 fault_count（上限=设备库存，超出 400——应驳回或先调整原单台数）、
+     *  追加单 5→6、双日志、通知追加学生。条件更新防并发。
+     *  不触发设备停用联动：台数变化由预约侧 fault_count 数学接管（扣满已整停，
+     *  部分扣减不影响设备状态），避免"采纳"这一个动作既改台数又翻设备状态 */
+    @Transactional
+    public Result<Void> acceptAppend(Long repairId, Long appendId, User operator) {
+        EquipmentRepair repair = mustFind(repairId);
+        requireStatusIn(repair, "采纳追加报修");
+
+        EquipmentRepair append = mustFind(appendId);
+        if (append.getParentId() == null || !append.getParentId().equals(repairId)) {
+            throw new BusinessException(400, "该追加报修单不挂靠本单");
+        }
+        requireStatus(append, ST_APPEND_PENDING, "采纳");
+
+        Equipment equipment = equipmentMapper.selectById(repair.getEquipmentId());
+        int quantity = equipment != null ? equipment.getQuantity() : 0;
+        int appendCount = append.getFaultCount() != null ? append.getFaultCount() : 1;
+        int newCount = (repair.getFaultCount() != null ? repair.getFaultCount() : 1) + appendCount;
+        if (newCount > quantity) {
+            throw new BusinessException(400, "合并后影响台数 " + newCount + " 台超过库存 "
+                    + quantity + " 台，请先调整原单台数或驳回该追加");
+        }
+
+        concurrentGuard(repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
+                .eq(EquipmentRepair::getId, repairId)
+                .in(EquipmentRepair::getStatus, ST_ACCEPTED, ST_IN_PROGRESS)
+                .set(EquipmentRepair::getFaultCount, newCount)
+                .set(EquipmentRepair::getUpdateTime, LocalDateTime.now())), "采纳追加报修");
+
+        concurrentGuard(repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
+                .eq(EquipmentRepair::getId, appendId)
+                .eq(EquipmentRepair::getStatus, ST_APPEND_PENDING)
+                .set(EquipmentRepair::getStatus, ST_APPEND_MERGED)
+                .set(EquipmentRepair::getUpdateTime, LocalDateTime.now())), "采纳追加报修");
+
+        insertLog(appendId, operator.getId(), ACT_MERGE_APPEND, ST_APPEND_PENDING,
+                ST_APPEND_MERGED, "追加台数已并入原单 #" + repairId + "（影响台数 +" + appendCount + "）");
+        insertLog(repairId, operator.getId(), ACT_MERGE_APPEND, null, null,
+                "采纳追加报修单 #" + appendId + "，影响台数 → " + newCount);
+
+        notificationService.notifyAppendMerged(append, repair);
+        return Result.success();
+    }
+
     /** 确认维修完成：维修中（2）→ 已完成（3）。勾选"恢复可预约"（默认勾选）
      *  则按 disable_reason=本单ID 条件恢复设备——只有因本单停用的设备才恢复 */
     @Transactional
     public Result<RepairCompleteOut> complete(Long repairId, RepairCompleteRequest data, User operator) {
         EquipmentRepair repair = mustFind(repairId);
         requireStatus(repair, ST_IN_PROGRESS, "确认完成");
+
+        // ㉗·续 有待确认追加单时拦截完成：追加单是"还有台数坏着"的新信息，
+        // 必须先采纳或驳回再完成本单，否则追加学生的报修被无声吞掉
+        long pendingAppends = repairMapper.selectCount(new LambdaQueryWrapper<EquipmentRepair>()
+                .eq(EquipmentRepair::getParentId, repairId)
+                .eq(EquipmentRepair::getStatus, ST_APPEND_PENDING));
+        if (pendingAppends > 0) {
+            throw new BusinessException(400, "本单还有 " + pendingAppends
+                    + " 条待确认追加报修，请先采纳或驳回后再确认完成");
+        }
 
         concurrentGuard(repairMapper.update(null, new LambdaUpdateWrapper<EquipmentRepair>()
                 .eq(EquipmentRepair::getId, repairId)
@@ -410,6 +605,8 @@ public class RepairService {
             case ST_IN_PROGRESS -> "维修中";
             case ST_COMPLETED -> "已完成";
             case ST_REJECTED -> "已驳回";
+            case ST_APPEND_PENDING -> "待确认追加";
+            case ST_APPEND_MERGED -> "已并入";
             default -> "状态未知";
         };
     }
@@ -453,13 +650,12 @@ public class RepairService {
                 + "；如故障信息不同，请等待本单结束后重新报修或联系管理员";
     }
 
-    /** 组装详情：主单 + 时间线（含操作人姓名）+ 图片地址 */
-    private RepairDetailOut detail(EquipmentRepair repair) {
-        String equipmentName = "";
+    /** 组装详情：主单 + 时间线（含操作人姓名）+ 图片地址。
+     *  withAppends=true（管理端）：附带本单名下的追加报修单（5/6）列表；
+     *  学生端不返回——追加区是管理员的采纳/驳回工作台 */
+    private RepairDetailOut detail(EquipmentRepair repair, boolean withAppends) {
         Equipment equipment = equipmentMapper.selectById(repair.getEquipmentId());
-        if (equipment != null) {
-            equipmentName = equipment.getName();
-        }
+        String equipmentName = equipment != null && equipment.getName() != null ? equipment.getName() : "";
         String assigneeName = null;
         if (repair.getAssigneeId() != null) {
             User assignee = userMapper.selectById(repair.getAssigneeId());
@@ -499,7 +695,34 @@ public class RepairService {
                 .eq(Booking::getEquipmentId, repair.getEquipmentId())
                 .in(Booking::getStatus, 1, 2)
                 .ge(Booking::getBookDate, LocalDate.now()));
-        return new RepairDetailOut(out, logs, images, (int) pendingBookings);
+
+        // ㉗ 影响台数与设备库存：前端展示 + 受理弹窗 el-input-number 的 max
+        int faultCount = repair.getFaultCount() != null ? repair.getFaultCount() : 0;
+        int equipmentQuantity = equipment != null ? equipment.getQuantity() : 0;
+
+        // ㉗·续 追加报修单（仅管理端）：按 id 正序，附上报人姓名/账号
+        List<RepairOut> appends = null;
+        if (withAppends) {
+            appends = repairMapper.selectList(new LambdaQueryWrapper<EquipmentRepair>()
+                            .eq(EquipmentRepair::getParentId, repair.getId())
+                            .orderByAsc(EquipmentRepair::getId))
+                    .stream()
+                    .map(ap -> toOut(ap, equipmentName, labNameOf(ap.getLabId()),
+                            userNameOf(ap.getReporterId()), userAccountOf(ap.getReporterId()), null))
+                    .toList();
+        }
+        return new RepairDetailOut(out, logs, images, (int) pendingBookings,
+                faultCount, equipmentQuantity, appends);
+    }
+
+    private String userNameOf(Long userId) {
+        User u = userMapper.selectById(userId);
+        return u != null ? u.getName() : "";
+    }
+
+    private String userAccountOf(Long userId) {
+        User u = userMapper.selectById(userId);
+        return u != null ? u.getAccount() : "";
     }
 
     private String labNameOf(Long labId) {
@@ -526,6 +749,7 @@ public class RepairService {
                 repair.getFaultType(), repair.getDescription(), repair.getPriority(),
                 repair.getStatus(), repair.getAssigneeId(), assigneeName, repair.getAcceptRemark(),
                 repair.getRejectReason(), repair.getRepairResult(), repair.getAcceptedAt(),
-                repair.getCompletedAt(), repair.getCreateTime(), repair.getUpdateTime());
+                repair.getCompletedAt(), repair.getCreateTime(), repair.getUpdateTime(),
+                repair.getParentId(), null);
     }
 }

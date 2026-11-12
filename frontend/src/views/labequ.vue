@@ -74,18 +74,22 @@
       <el-table-column label="数量" width="90" align="center">
         <template #default="{ row }">{{ row.quantity }} 台</template>
       </el-table-column>
-      <!-- 状态：1=正常、0=停用（和 models/equipment.py 的字段注释约定一致） -->
-      <el-table-column label="状态" width="90" align="center">
+      <!-- 状态：1=正常、0=停用。㉗·续 三元展示——有未结束工单的维修中台数
+           （repair_fault_count>0）显示"部分停用（X 台维修中）"，学生/管理两端
+           同一事实源；全坏/人工停用才整型号"停用" -->
+      <el-table-column label="状态" min-width="150" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 1 ? 'success' : 'info'">
-            {{ row.status === 1 ? '正常' : '停用' }}
+          <el-tag v-if="row.status !== 1" type="info">停用</el-tag>
+          <el-tag v-else-if="(row.repair_fault_count ?? 0) > 0" type="warning">
+            部分停用（{{ row.repair_fault_count }} 台维修中）
           </el-tag>
+          <el-tag v-else type="success">正常</el-tag>
         </template>
       </el-table-column>
       <!-- 说明：超长时单行省略 + 鼠标悬停气泡看全文 -->
       <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
       <!-- 操作：预约这台设备（ReserveDialog 的 type=equ 模式）。
-           停用设备、无库存（quantity=0）禁用预约按钮，后端还会再校验一次兜底。
+           停用设备、无库存、维修占满全部台数时禁用预约按钮，后端还会再校验一次兜底。
            ㉕ 报修：任何状态的设备都可报修（设备坏了/疑似坏了都能报，
            后端一设备一未结束工单约束），弹窗走下方报修表单 -->
       <el-table-column label="操作" width="150" align="center">
@@ -94,7 +98,8 @@
             type="primary"
             link
             :icon="Calendar"
-            :disabled="row.status !== 1 || row.quantity <= 0"
+            :disabled="row.status !== 1 || row.quantity <= 0
+              || row.quantity - (row.repair_fault_count ?? 0) <= 0"
             @click="openBookingDialog(row)"
           >
             预约
@@ -161,6 +166,20 @@
             show-word-limit
             placeholder="请描述故障现象（5-1000 字）：什么操作下出现、报错信息、发生时间等"
           />
+        </el-form-item>
+        <!-- ㉗·续 影响台数：同型号多台时学生报坏了几台就填几台（缺省 1，
+             上限=该型号库存）。撞上他人未结束工单时本单转为追加报修单，
+             这个数是管理员采纳时合并进原单的台数 -->
+        <el-form-item label="影响台数">
+          <el-input-number
+            v-model="repairForm.faultCount"
+            :min="1"
+            :max="repairTarget.quantity"
+            style="width: 160px"
+          />
+          <span style="font-size: 12px; color: #909399; margin-left: 12px">
+            同型号共 {{ repairTarget.quantity }} 台，坏了几台填几台
+          </span>
         </el-form-item>
         <el-form-item label="优先级">
           <el-radio-group v-model="repairForm.priority">
@@ -282,7 +301,7 @@ const FAULT_TYPES = ['无法启动', '功能异常', '硬件损坏', '网络连�
 const repairDialogVisible = ref(false)
 const repairTarget = ref({})
 const repairFormRef = ref()
-const repairForm = reactive({ faultType: '', description: '', priority: 0 })
+const repairForm = reactive({ faultType: '', description: '', priority: 0, faultCount: 1 })
 // 已上传图片（选图即传，这里只记 id + url 用于缩略图/提交）
 const repairImages = ref([])
 const imgUploading = ref(false)
@@ -300,7 +319,8 @@ function openRepairDialog(row) {
   repairTarget.value = {
     id: row.id,
     name: row.name,
-    labName: row.lab_name
+    labName: row.lab_name,
+    quantity: row.quantity ?? 1
   }
   repairDialogVisible.value = true
 }
@@ -310,6 +330,7 @@ function onRepairOpen() {
   repairForm.faultType = ''
   repairForm.description = ''
   repairForm.priority = 0
+  repairForm.faultCount = 1
   repairImages.value = []
   repairFormRef.value?.clearValidate()
 }
@@ -338,7 +359,9 @@ function removeRepairImage(img) {
 }
 
 /** 提交报修：校验 → file_ids 只传 id 列表 → 调后端。
- *  同设备已有未结束报修单时后端 400 带工单号，拦截器弹提示 */
+ *  同设备已有未结束报修单时分两种：撞上自己的工单 → 后端 400 带工单号
+ *  （拦截器弹提示）；撞上别人的 → 后端转成追加报修单（status=5）挂到
+ *  原单下，成功文案提示"已转追加、等管理员确认" */
 async function handleRepairSubmit() {
   try {
     await repairFormRef.value.validate()
@@ -353,14 +376,19 @@ async function handleRepairSubmit() {
   })
 
   try {
-    await submitRepair({
+    const res = await submitRepair({
       equipment_id: repairTarget.value.id,
       fault_type: repairForm.faultType,
       description: repairForm.description,
       priority: repairForm.priority,
+      fault_count: repairForm.faultCount,
       file_ids: repairImages.value.length ? repairImages.value.map((i) => i.id) : null
     })
-    ElMessage.success('报修已提交，请到「我的报修」查看处理进度')
+    if (res.data?.status === 5) {
+      ElMessage.success('该设备已有其他同学的报修单处理中，你的报修已转为追加单，待管理员确认后并入')
+    } else {
+      ElMessage.success('报修已提交，请到「我的报修」查看处理进度')
+    }
     repairDialogVisible.value = false
   } catch {
     // 失败（重复报修 400 带工单号等）：响应拦截器已经弹过具体提示

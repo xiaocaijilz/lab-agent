@@ -70,9 +70,12 @@
             <el-button type="primary" :icon="User" @click="openAssign">分配负责人</el-button>
             <el-button type="warning" :icon="VideoPlay" @click="openStart">开始维修</el-button>
             <el-button :icon="EditPen" @click="openProgress">追加进度</el-button>
+            <!-- ㉗ 先后发现新故障（同型号第二台也坏了）→ 管理员追加影响台数 -->
+            <el-button @click="openFaultAdjust">调整影响台数</el-button>
           </template>
           <template v-if="repair.status === 2">
             <el-button :icon="EditPen" @click="openProgress">追加进度</el-button>
+            <el-button @click="openFaultAdjust">调整影响台数</el-button>
             <el-button type="success" :icon="CircleCheck" @click="openComplete">确认维修完成</el-button>
           </template>
         </div>
@@ -92,6 +95,11 @@
           </el-descriptions-item>
           <el-descriptions-item label="维修负责人">
             {{ repair.assignee_name || '未分配' }}
+          </el-descriptions-item>
+          <!-- ㉗ 影响台数：故障 X 台 / 库存 Y 台（部分停用，管理员受理时填写） -->
+          <el-descriptions-item label="影响台数">
+            {{ faultCount }} 台
+            <span style="font-size: 12px; color: #909399">（该型号库存 {{ equipmentQuantity }} 台）</span>
           </el-descriptions-item>
           <el-descriptions-item label="故障描述" :span="2">
             <span style="white-space: pre-wrap">{{ repair.description }}</span>
@@ -117,6 +125,65 @@
             </el-descriptions-item>
           </template>
         </el-descriptions>
+
+        <!-- ㉗·续 追加报修区：本单名下其他学生提交的追加单（撞单转来的）。
+             待确认追加（5）给"采纳/驳回"两按钮——采纳把 fault_count 合并进
+             原单（超库存后端 400）、驳回写原因通知追加学生；已并入（6）只展示。
+             原单待受理（0）时追加单同样列在这里——管理员受理前就能看到 -->
+        <div v-if="appends.length" style="margin-top: 24px">
+          <div style="font-size: 14px; font-weight: bold; color: #303133; margin-bottom: 12px">
+            追加报修（{{ appends.length }}）
+          </div>
+          <div
+            v-for="ap in appends"
+            :key="ap.id"
+            style="
+              display: flex;
+              align-items: flex-start;
+              justify-content: space-between;
+              gap: 16px;
+              padding: 14px 16px;
+              margin-bottom: 10px;
+              background-color: #f8fafc;
+              border: 1px solid #e4e7ed;
+              border-radius: 8px;
+            "
+          >
+            <div style="flex: 1; min-width: 0">
+              <div style="font-size: 14px; color: #303133; margin-bottom: 6px">
+                <span style="font-weight: bold">#{{ ap.id }}</span>
+                <span style="color: #606266; margin-left: 8px">
+                  {{ ap.reporter_name }}（{{ ap.reporter_account }}）
+                </span>
+                <el-tag
+                  :type="STATUS_MAP[ap.status]?.type || 'info'"
+                  :effect="STATUS_MAP[ap.status]?.effect || 'light'"
+                  size="small"
+                  style="margin-left: 8px"
+                >
+                  {{ STATUS_MAP[ap.status]?.text || '未知' }}
+                </el-tag>
+              </div>
+              <div style="font-size: 13px; color: #606266; margin-bottom: 4px">
+                {{ ap.fault_type }} · 影响 {{ ap.fault_count ?? 1 }} 台 · {{ formatTime(ap.create_time) }}
+              </div>
+              <div style="font-size: 13px; color: #909399; white-space: pre-wrap">
+                {{ ap.description }}
+              </div>
+            </div>
+            <div v-if="ap.status === 5" style="display: flex; gap: 8px; flex-shrink: 0">
+              <el-button
+                type="primary"
+                size="small"
+                :disabled="![1, 2].includes(repair.status)"
+                @click="handleAcceptAppend(ap)"
+              >
+                采纳
+              </el-button>
+              <el-button type="danger" size="small" @click="handleRejectAppend(ap)">驳回</el-button>
+            </div>
+          </div>
+        </div>
 
         <!-- 故障图片：横向缩略图，点击放大预览 -->
         <div v-if="images.length" style="margin-top: 24px">
@@ -208,10 +275,33 @@
         </el-form-item>
         <!-- 设备需停用：默认勾选（fail-closed——故障设备默认不该继续可预约，
              管理员判断"不影响使用"时显式取消）；勾选时设备置停用且停用原因=本单 -->
+        <!-- ㉗·续 部分停用联动：影响台数扣满库存才整型号下线；部分停用时
+             开关置灰（设备状态不动，剩余台数照常可约，预约侧按有效库存扣减） -->
         <el-form-item label="设备需停用">
-          <el-switch v-model="acceptForm.disableEquipment" />
+          <el-switch
+            v-model="acceptForm.disableEquipment"
+            :disabled="(acceptForm.faultCount ?? 1) < equipmentQuantity"
+          />
           <span style="font-size: 12px; color: #909399; margin-left: 10px">
-            勾选后该设备立即不可预约，维修完成确认时恢复
+            {{ (acceptForm.faultCount ?? 1) >= equipmentQuantity
+              ? '影响台数已扣满库存，勾选后整型号立即不可预约'
+              : '影响台数未扣满库存：仅部分停用，不整型号下线，剩余台数照常可约' }}
+          </span>
+        </el-form-item>
+        <!-- ㉗ 影响台数（部分停用）：同型号 quantity>1 台时通常只坏其中几台。
+             受理填的台数直接扣预约侧有效库存（quantity - fault_count），
+             扣满库存=整型号不可约；不勾停用也按此扣减（受理即挡预约） -->
+        <el-form-item label="影响台数">
+          <el-input-number
+            v-model="acceptForm.faultCount"
+            :min="1"
+            :max="equipmentQuantity || 1"
+            :step="1"
+            step-strictly
+            style="width: 140px"
+          />
+          <span style="font-size: 12px; color: #909399; margin-left: 10px">
+            该型号共 {{ equipmentQuantity }} 台，故障几台填几台（默认 1 台）
           </span>
         </el-form-item>
         <!-- ㉖ 受理前波及提示：该设备未开始的预约（待审核+已通过）。
@@ -227,6 +317,20 @@
           <template #title>
             该设备当前有 {{ pendingBookings }} 条未开始的预约（含待审核）。
             受理停用不会取消已通过的预约，请酌情通知相关学生
+          </template>
+        </el-alert>
+        <!-- ㉗·续 受理前追加单提醒：本单名下有待确认追加报修，受理后
+             在页面"追加报修"区采纳（合并台数）或驳回，别漏处理 -->
+        <el-alert
+          v-if="pendingAppendsCount > 0"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="accept-pending-tip"
+        >
+          <template #title>
+            本单名下还有 {{ pendingAppendsCount }} 条待确认追加报修（其他同学提交），
+            受理后请在"追加报修"区采纳或驳回
           </template>
         </el-alert>
       </el-form>
@@ -367,17 +471,47 @@
         <el-button type="success" @click="handleComplete">确认完成</el-button>
       </template>
     </el-dialog>
+
+    <!-- ==================== ㉗ 调整影响台数弹窗 ==================== -->
+    <el-dialog
+      v-model="faultAdjustVisible"
+      title="调整影响台数"
+      width="480px"
+      :close-on-click-modal="false"
+    >
+      <el-form :model="faultAdjustForm" label-width="110px">
+        <el-form-item label="影响台数">
+          <el-input-number
+            v-model="faultAdjustForm.faultCount"
+            :min="1"
+            :max="equipmentQuantity || 1"
+            :step="1"
+            step-strictly
+            style="width: 140px"
+          />
+          <span style="font-size: 12px; color: #909399; margin-left: 10px">
+            该型号共 {{ equipmentQuantity }} 台，当前 {{ faultCount }} 台
+          </span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="faultAdjustVisible = false">取消</el-button>
+        <el-button type="primary" @click="handleFaultAdjust">确认调整</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, CircleCheck, CircleClose, EditPen, User, VideoPlay } from '@element-plus/icons-vue'
-import { ElLoading, ElMessage } from 'element-plus'
+import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import {
+  acceptAppendRepair,
   acceptRepair,
   addRepairProgress,
+  adjustRepairFaultCount,
   assignRepair,
   completeRepair,
   getAdminRepairDetail,
@@ -390,13 +524,15 @@ const route = useRoute()
 const router = useRouter()
 const repairId = route.params.id
 
-// 状态五态映射（和 repairadmin.vue 同一份，改的时候两处一起改）
+// 状态映射（和 repairadmin.vue 同一份，改的时候两处一起改；含 5/6 追加单两态）
 const STATUS_MAP = {
   0: { text: '待受理', type: 'warning' },
   1: { text: '已受理', type: 'primary' },
   2: { text: '维修中', type: 'info', effect: 'dark' },
   3: { text: '已完成', type: 'success' },
-  4: { text: '已驳回', type: 'danger' }
+  4: { text: '已驳回', type: 'danger' },
+  5: { text: '待确认追加', type: 'warning', effect: 'light' },
+  6: { text: '已并入', type: 'info' }
 }
 
 // 时间线动作映射（和学生详情同一份）
@@ -407,14 +543,21 @@ const ACTION_MAP = {
   ASSIGN: { text: '分配维修负责人', type: 'primary' },
   START: { text: '开始维修', type: 'warning' },
   PROGRESS: { text: '维修进度', type: 'info' },
-  COMPLETE: { text: '维修完成', type: 'success' }
+  COMPLETE: { text: '维修完成', type: 'success' },
+  ADJUST_FAULT: { text: '调整影响台数', type: 'info' },
+  MERGE_APPEND: { text: '采纳追加报修', type: 'primary' }
 }
 
 const repair = ref(null)
 const logs = ref([])
 const images = ref([])
+// ㉗·续 追加报修单列表（仅管理端返回）：追加区展示 + 受理弹窗待确认计数
+const appends = ref([])
 // ㉖ 该设备未开始的预约数（受理弹窗波及提示；学生端不显示此组件，拿到也无害）
 const pendingBookings = ref(0)
+// ㉗ 影响台数与设备库存（详情展示 + 受理弹窗 el-input-number 的 max）
+const faultCount = ref(0)
+const equipmentQuantity = ref(0)
 const loading = ref(false)
 
 // 负责人候选：用户列表（不建独立维修人员角色，assignee 指向任意 user）
@@ -423,7 +566,7 @@ const userOptions = ref([])
 // ==================== 六个动作弹窗的状态与表单 ====================
 const acceptVisible = ref(false)
 const acceptFormRef = ref()
-const acceptForm = reactive({ acceptRemark: '', assigneeId: null, priority: 0, disableEquipment: true })
+const acceptForm = reactive({ acceptRemark: '', assigneeId: null, priority: 0, disableEquipment: true, faultCount: 1 })
 
 const rejectVisible = ref(false)
 const rejectFormRef = ref()
@@ -457,6 +600,10 @@ const completeRules = {
   repairResult: [{ required: true, message: '请填写维修结果', trigger: 'blur' }]
 }
 
+// ㉗ 调整影响台数（先后发现新故障：管理员追加台数，预约侧有效库存同步扣减）
+const faultAdjustVisible = ref(false)
+const faultAdjustForm = reactive({ faultCount: 1 })
+
 /** 后端时间格式 "2026-11-11T14:00:00" → 页面显示 "2026-11-11 14:00:00" */
 function formatTime(value) {
   return String(value || '')
@@ -464,7 +611,7 @@ function formatTime(value) {
     .replace('T', ' ')
 }
 
-/** 拉详情：主单 + 时间线 + 图片 */
+/** 拉详情：主单 + 时间线 + 图片 + 追加报修单（管理端） */
 async function loadDetail() {
   loading.value = true
   try {
@@ -472,7 +619,10 @@ async function loadDetail() {
     repair.value = res.data.repair
     logs.value = res.data.logs || []
     images.value = res.data.images || []
-    pendingBookings.value = res.data.pendingBookings ?? 0
+    appends.value = res.data.appends || []
+    pendingBookings.value = res.data.pending_bookings ?? 0
+    faultCount.value = res.data.fault_count ?? 0
+    equipmentQuantity.value = res.data.equipment_quantity ?? 0
   } catch {
     // 失败（404 不存在等）：响应拦截器已经统一弹过提示
     repair.value = null
@@ -502,11 +652,75 @@ function afterAction(res) {
 
 // ==================== 六个动作 ====================
 
+/** 待确认追加数（受理弹窗提醒 + 追加区徽标用） */
+const pendingAppendsCount = computed(() =>
+  appends.value.filter((ap) => ap.status === 5).length
+)
+
+/** ㉗·续 采纳追加报修：原单 1/2 态才能合并（后端校验兜底）。
+ *  确认框说明合并影响（原单台数 + 追加台数），成功刷新详情 */
+async function handleAcceptAppend(ap) {
+  try {
+    await ElMessageBox.confirm(
+      `将把追加单 #${ap.id} 的 ${ap.fault_count ?? 1} 台影响台数合并进本单` +
+        `（${faultCount.value} → ${faultCount.value + (ap.fault_count ?? 1)} 台），确认采纳？`,
+      '采纳追加报修',
+      { type: 'warning', confirmButtonText: '确认采纳', cancelButtonText: '取消' }
+    )
+  } catch {
+    return // 用户取消
+  }
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在采纳...',
+    background: 'rgba(255, 255, 255, 0.7)'
+  })
+  try {
+    await acceptAppendRepair(repairId, ap.id)
+    ElMessage.success('已采纳追加报修，影响台数已合并')
+    loadDetail()
+  } catch {
+    // 失败（超库存/状态已流转等）：拦截器已弹具体提示
+  } finally {
+    loading.close()
+  }
+}
+
+/** ㉗·续 驳回追加报修：复用驳回接口（追加单 5→4），原因必填弹输入框 */
+async function handleRejectAppend(ap) {
+  let reason
+  try {
+    const res = await ElMessageBox.prompt('驳回原因（必填，追加学生能看到）', '驳回追加报修', {
+      confirmButtonText: '确认驳回',
+      cancelButtonText: '取消',
+      inputValidator: (v) => (v && v.trim() ? true : '请填写驳回原因')
+    })
+    reason = res.value.trim()
+  } catch {
+    return // 用户取消
+  }
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在驳回...',
+    background: 'rgba(255, 255, 255, 0.7)'
+  })
+  try {
+    await rejectRepair(ap.id, { reject_reason: reason })
+    ElMessage.success('已驳回追加报修')
+    loadDetail()
+  } catch {
+    // 失败：拦截器已弹提示
+  } finally {
+    loading.close()
+  }
+}
+
 function openAccept() {
   acceptForm.acceptRemark = ''
   acceptForm.assigneeId = null
   acceptForm.priority = repair.value?.priority ?? 0
   acceptForm.disableEquipment = true
+  acceptForm.faultCount = 1 // ㉗ 默认 1 台；同型号多台时管理员按实际故障数改
   acceptFormRef.value?.clearValidate()
   acceptVisible.value = true
   // 负责人候选用户列表（受理时可直接分配；openAssign 也会拉，幂等刷新）
@@ -524,7 +738,8 @@ async function handleAccept() {
       accept_remark: acceptForm.acceptRemark || null,
       assignee_id: acceptForm.assigneeId,
       priority: acceptForm.priority,
-      disable_equipment: acceptForm.disableEquipment
+      disable_equipment: acceptForm.disableEquipment,
+      fault_count: acceptForm.faultCount ?? 1
     })
     ElMessage.success('已受理')
     acceptVisible.value = false
@@ -643,6 +858,30 @@ async function handleProgress() {
     loadDetail()
   } catch {
     // 失败：拦截器已弹提示
+  } finally {
+    loading.close()
+  }
+}
+
+/** ㉗ 调整影响台数：打开时回填当前值（详情 fault_count），上限=设备库存 */
+function openFaultAdjust() {
+  faultAdjustForm.faultCount = faultCount.value || 1
+  faultAdjustVisible.value = true
+}
+
+async function handleFaultAdjust() {
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在调整影响台数...',
+    background: 'rgba(255, 255, 255, 0.7)'
+  })
+  try {
+    await adjustRepairFaultCount(repairId, { fault_count: faultAdjustForm.faultCount ?? 1 })
+    ElMessage.success('已调整影响台数')
+    faultAdjustVisible.value = false
+    loadDetail()
+  } catch {
+    // 失败（状态已流转/超库存）：拦截器已弹具体提示
   } finally {
     loading.close()
   }

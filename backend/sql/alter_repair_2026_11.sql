@@ -25,8 +25,27 @@ ALTER TABLE notification MODIFY booking_id int NULL
 ALTER TABLE `file` ADD COLUMN repair_id BIGINT NULL
     COMMENT '关联报修单ID（报修图片归属；其他上传恒为 NULL）';
 
+-- ㉗ 影响台数（部分停用，2026-11-12）：同一型号 quantity>1 台时只坏其中几台，
+-- 受理时管理员填（1..设备库存，默认 1）。预约侧有效库存 = quantity - fault_count，
+-- 扣满才整型号不可约。NOT NULL DEFAULT 1 对存量行天然成立（一台报修=一台故障）。
+ALTER TABLE equipment_repair ADD COLUMN fault_count INT NOT NULL DEFAULT 1
+    COMMENT '影响台数：受理时管理员填（1..设备库存；提交默认 1）；预约侧有效库存 = equipment.quantity - fault_count';
+
+-- ㉗·续 追加报修单（先后发现新故障，2026-11-12）：同一设备已有未结束工单时，
+-- 其他学生提交的报修不再被 400 吞掉——转为"待确认追加"单（status=5）挂在
+-- 原单下（parent_id），管理员在原单详情采纳（fault_count 合并）或驳回。
+-- status=6 已并入（结束态）。uk_open_equip 生成列只有 0/1/2 才占位，
+-- 5/6 天然不占"一设备一未结束工单"名额。自引用外键保证 parent 存在。
+ALTER TABLE equipment_repair ADD COLUMN parent_id INT NULL
+    COMMENT '追加报修单挂靠的原报修单ID（status=5/6 时非空；主单恒 NULL）';
+ALTER TABLE equipment_repair ADD CONSTRAINT equipment_repair_ibfk_5
+    FOREIGN KEY (parent_id) REFERENCES equipment_repair (id);
+
 -- 回滚：
 -- ALTER TABLE equipment DROP COLUMN disable_reason;
 -- ALTER TABLE notification DROP COLUMN repair_id;
 -- ALTER TABLE notification MODIFY booking_id int NOT NULL;
 -- ALTER TABLE `file` DROP COLUMN repair_id;
+-- ALTER TABLE equipment_repair DROP FOREIGN KEY equipment_repair_ibfk_5;
+-- ALTER TABLE equipment_repair DROP COLUMN parent_id;
+-- ALTER TABLE equipment_repair DROP COLUMN fault_count;

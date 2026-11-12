@@ -365,6 +365,7 @@ def main():
         # ㉖ 边界加固：预约侧必须查 equipment_repair——设备 status 仍=1 但存在
         # 已受理/维修中工单时不可约（规则 repair_open）。夹具直插 status=1 工单，
         # 不碰设备行；修复前该断言 FAIL=暴露"受理不勾停用照样可约"的洞。
+        # ㉗ fault_count=q（扣满库存）——整型号不可约；部分停用是场景 16 的事。
         print("\n[15] 报修联动（已受理工单 → repair_open）")
         s7 = sa[6]
         with engine.connect() as conn:
@@ -372,14 +373,52 @@ def main():
                 "SELECT id FROM `user` WHERE account='avu01'")).scalar()
             conn.execute(text(
                 "INSERT INTO equipment_repair (equipment_id, lab_id, reporter_id,"
-                " fault_type, description, priority, status, create_time, update_time)"
+                " fault_type, description, priority, fault_count, status,"
+                " create_time, update_time)"
                 " VALUES (:e, :l, :r, '边界加固验证',"
-                " 'verify_availability repair_open 夹具', 0, 1, NOW(), NOW())"),
-                {"e": equ_e["id"], "l": lab_l["id"], "r": uid})
+                " 'verify_availability repair_open 夹具', 0, :f, 1, NOW(), NOW())"),
+                {"e": equ_e["id"], "l": lab_l["id"], "r": uid, "f": q})
             conn.commit()
         expect_rule(tokens[0], equ_e["id"], d_test, *s7,
                     "已受理工单挂起时查设备 @S8 → rule=repair_open",
                     "repair_open", frag="报修单")
+
+        # ========== 16. 部分停用：fault=1 < 库存 → 剩余台数仍可约 ==========
+        # ㉗ 部分停用（用户定案 B）：同型号多台时只坏部分，有效库存 =
+        # quantity - fault_count。fault=1 不触发 repair_open（没扣满），
+        # 可用性应放行且 remaining_quantity=库存-1。
+        print("\n[16] 部分停用（fault_count=1 < 库存）")
+        if equ_z["quantity"] < 2:
+            skip("部分停用", f"equ2 库存 {equ_z['quantity']} < 2，无法演示部分停用")
+        else:
+            with engine.connect() as conn:
+                uid = conn.execute(text(
+                    "SELECT id FROM `user` WHERE account='avu01'")).scalar()
+                busy = conn.execute(text(
+                    "SELECT COUNT(*) FROM equipment_repair"
+                    " WHERE equipment_id=:e AND status IN (0,1,2)"),
+                    {"e": equ_z["id"]}).scalar()
+                if busy:
+                    skip("部分停用", "equ2 已有未结束工单（真实数据），跳过")
+                else:
+                    conn.execute(text(
+                        "INSERT INTO equipment_repair (equipment_id, lab_id,"
+                        " reporter_id, fault_type, description, priority,"
+                        " fault_count, status, create_time, update_time)"
+                        " VALUES (:e, :l, :r, '边界加固验证',"
+                        " 'verify_availability partial 夹具', 0, 1, 1,"
+                        " NOW(), NOW())"),
+                        {"e": equ_z["id"], "l": lab_l["id"], "r": uid})
+                    conn.commit()
+                    code, body = avail(tokens[0], equ_z["id"], d_test, *s7)
+                    data = (body or {}).get("data") or {}
+                    ok = (code == 200 and body is not None
+                          and body.get("code") == 200
+                          and data.get("available") is True
+                          and data.get("rule") == "ok"
+                          and data.get("remaining_quantity") == equ_z["quantity"] - 1)
+                    check("fault=1 部分停用 → @S8 仍可约 remaining=库存-1",
+                          ok, f"实际 {code} {body}")
 
     except Exception as e:  # noqa: BLE001 —— 异常也要走 finally 清理
         global FAIL

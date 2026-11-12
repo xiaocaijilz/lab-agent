@@ -3,10 +3,13 @@
  *
  * 场景（对照计划文档 ⑲ 节）：
  *   学生登录 → Layout 自动连 WS（data-ws=open 断言）→ 学生提交预约 →
- *   管理员审核通过 → 学生端当场弹 ElNotification + 菜单徽标 +1 +
+ *   管理员审核通过 → 学生端当场弹 ElNotification + 徽标分流 +1（㉖：系统首页
+ *   合计 + 我的预约 booking_review 各 +1，我的报修徽标不动）+
  *   "我的预约"列表不刷新自动变"已通过"（watch last 联动）→
- *   第二条预约被拒绝 → 弹"未通过"通知 + 徽标 +2 + 列表自动变"已拒绝" →
- *   点菜单回首页（SPA 路由切换）→ 徽标清零 → 坏 token 握手被 401 拒。
+ *   第二条预约被拒绝 → 弹"未通过"通知 + 预约徽标 +2 + 列表自动变"已拒绝" →
+ *   ㉗·续 徽标持久：点菜单回首页徽标仍在（不再"进页即清"）→ 进我的预约出
+ *   顶部横幅"你有 N 条新的预约审核结果"→ 点"知道了"才清预约类徽标
+ *   （报修徽标不动）→ 坏 token 握手被 401 拒。
  *
  * 用法：node C:/Users/86187/.claude/skills/browser-automation/browser.mjs \
  *        http://localhost:5173/login --script ./qa-websocket.mjs
@@ -35,12 +38,18 @@ export default async function run(page, ui) {
   // ============ 学生登录 → 我的预约 → 等 WS 建连 ============
   await login('stu1018', 'Vtest123456')
   // 未读基线（相对断言）：stu1018 可能带着历史未读行（其他 QA/真实使用
-  // 留下的），徽标期望值一律相对基线算，脚本才能反复跑
+  // 留下的），徽标期望值一律相对基线算，脚本才能反复跑。
+  // ㉖ 分流：按类型分别取基线（系统首页=合计，我的预约=booking_review，
+  // 我的报修=repair_update）——审核通知只动前两个，报修徽标保持基线
   const baseline = await page.evaluate(async () => {
     const res = await fetch('/api/notifications/unread', {
       headers: { Authorization: 'Bearer ' + localStorage.getItem('token') }
     }).then(r => r.json().catch(() => null))
-    return res?.data?.count ?? 0
+    return {
+      total: res?.data?.count ?? 0,
+      booking: res?.data?.booking_count ?? 0,
+      repair: res?.data?.repair_count ?? 0
+    }
   })
   await page.goto('http://localhost:5173/manager/mybooking')
   // WS 建连断言：ws.js onopen 写 documentElement 的 data-ws 属性（状态桥）
@@ -51,7 +60,7 @@ export default async function run(page, ui) {
   checks.学生登录即连WS = true
   // 基线>0 时 Layout 的 fetchUnread 会在登录时弹"最新一条未读"提醒——把它
   // 关掉再审核，后面 waitForFunction 等的才是审核当场的新弹窗，不会被登录弹窗顶替
-  if (baseline > 0) {
+  if (baseline.total > 0) {
     await page.waitForTimeout(1500)
     await page.evaluate(() =>
       [...document.querySelectorAll('.el-notification__closeBtn')].forEach(b => b.click())
@@ -105,13 +114,22 @@ export default async function run(page, ui) {
     return n ? n.innerText.replace(/\n/g, ' | ') : ''
   })
   checks.通过通知弹窗含文案 = notifText.includes('已通过审核')
-  // 菜单徽标 = 基线+1（㉔ 起三个入口都挂 .menu-unread 胶囊：
-  // 系统首页 + 我的预约 + 我的报修）
-  const badge1 = await page.evaluate((expected) => {
-    const b = [...document.querySelectorAll('.menu-unread')].map(x => x.innerText.trim())
-    return b.length === 3 && b.every(t => t === String(expected))
-  }, baseline + 1)
-  checks.三菜单徽标为基线加1 = badge1
+  // ㉖ 徽标分流：审核通知只亮系统首页（合计）和我的预约（booking_review），
+  // 我的报修徽标必须纹丝不动（regression：此前三菜单同用合计，全被点亮）
+  const badge1 = await page.evaluate(({ total, booking, repair }) => {
+    const item = [...document.querySelectorAll('.el-menu-item')].find(m => m.innerText.includes('我的报修'))
+    const homeBadge = [...document.querySelectorAll('.el-menu-item')]
+      .find(m => m.innerText.includes('系统首页'))?.querySelector('.menu-unread')
+    const bookBadge = [...document.querySelectorAll('.el-menu-item')]
+      .find(m => m.innerText.includes('我的预约'))?.querySelector('.menu-unread')
+    const repairBadge = item?.querySelector('.menu-unread')
+    const val = b => (b ? parseInt(b.innerText.trim(), 10) : 0)
+    return {
+      home: val(homeBadge), book: val(bookBadge), repair: val(repairBadge),
+      ok: val(homeBadge) === total && val(bookBadge) === booking && val(repairBadge) === repair
+    }
+  }, { total: baseline.total + 1, booking: baseline.booking + 1, repair: baseline.repair })
+  checks.徽标分流只亮预约加1 = badge1.ok
   // 我的预约列表自动刷新：该行状态当场变已通过（watch last → loadList）。
   // 用 waitForFunction 轮询——通知弹窗和列表刷新几乎同时发生，刷新是异步
   // 网络请求，一次 evaluate 会踩竞态
@@ -154,10 +172,15 @@ export default async function run(page, ui) {
     () => [...document.querySelectorAll('.el-notification')].some(n => n.innerText.includes('预约审核未通过')),
     { timeout: 15000 }
   )
-  const badge2 = await page.evaluate((expected) =>
-    [...document.querySelectorAll('.menu-unread')].map(x => x.innerText.trim()).every(t => t === String(expected))
-  , baseline + 2)
-  checks.徽标累计为基线加2 = badge2
+  const badge2 = await page.evaluate(({ total, booking, repair }) => {
+    const badge = (label) => {
+      const b = [...document.querySelectorAll('.el-menu-item')]
+        .find(m => m.innerText.includes(label))?.querySelector('.menu-unread')
+      return b ? parseInt(b.innerText.trim(), 10) : 0
+    }
+    return badge('系统首页') === total && badge('我的预约') === booking && badge('我的报修') === repair
+  }, { total: baseline.total + 2, booking: baseline.booking + 2, repair: baseline.repair })
+  checks.预约徽标累计加2报修不动 = badge2
   checks.拒绝行自动变已拒绝 = await page
     .waitForFunction(
       () => {
@@ -170,16 +193,41 @@ export default async function run(page, ui) {
     .then(() => true)
     .catch(() => false)
 
-  // ============ 点菜单回首页（SPA 路由切换）→ 徽标清零 ============
+  // ============ ㉗·续 徽标持久：回首页不清零 → 我的预约横幅"知道了"才清 ============
   // 必须走菜单点击而不是 page.goto：goto 是整页刷新，store 内存归零是
-  // "假清零"，测不到 Layout 路由 watch 的清零逻辑
+  // "假清零"，测不到真实的"徽标持久 + 横幅显式清除"逻辑。
+  // 1) 点菜单回首页（SPA 路由切换）：徽标必须仍在——旧实现里这一跳会把
+  //    徽标清掉（用户两轮反馈"徽标没修好"的根因），新语义徽标持久到显式确认
   await page.locator('.el-menu-item', { hasText: '系统首页' }).click()
   await page.waitForTimeout(800)
-  const badgeCleared = await page.evaluate(() => {
+  const badgePersisted = await page.evaluate(() => {
     const contents = [...document.querySelectorAll('.menu-unread')].filter(x => x.offsetParent !== null)
-    return contents.length === 0
+    return contents.length > 0
   })
-  checks.点菜单回首页徽标清零 = badgeCleared
+  checks.回首页徽标仍持久不自动清 = badgePersisted
+  // 2) 点菜单进我的预约：顶部出未读横幅（文案带条数），徽标此时还在
+  await page.locator('.el-menu-item', { hasText: '我的预约' }).click()
+  await page.waitForTimeout(800)
+  const bannerText = await page.evaluate(() => {
+    const a = [...document.querySelectorAll('.el-alert')].find(x => x.innerText.includes('新的预约审核结果'))
+    return a ? a.innerText.replace(/\n/g, ' ') : ''
+  })
+  checks.我的预约顶部横幅提示未读 = bannerText.includes('条新的预约审核结果')
+  // 3) 点标题行右上角的"知道了"（按钮已从横幅移到标题行右上角）：只清预约类——
+  //    我的预约徽标归零、系统首页只剩报修类、我的报修纹丝不动（㉖ 分流 + ㉗·续 显式确认的合体断言）
+  await page
+    .locator('button', { hasText: '知道了' })
+    .click()
+  await page.waitForTimeout(800)
+  const afterAck = await page.evaluate(({ repair }) => {
+    const badge = (label) => {
+      const b = [...document.querySelectorAll('.el-menu-item')]
+        .find(m => m.innerText.includes(label))?.querySelector('.menu-unread')
+      return b ? parseInt(b.innerText.trim(), 10) : 0
+    }
+    return badge('我的预约') === 0 && badge('系统首页') === repair && badge('我的报修') === repair
+  }, { repair: baseline.repair })
+  checks.知道了清预约徽标报修不动 = afterAck
 
   // ============ 坏 token 握手被 401 拒 ============
   const handshakeRejected = await page.evaluate(() =>

@@ -97,14 +97,14 @@
             <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/mybooking">
               <el-icon><Calendar /></el-icon>
               <span>我的预约</span>
-              <span v-if="unread > 0" class="menu-unread">{{ unread > 99 ? '99+' : unread }}</span>
+              <span v-if="unreadBooking > 0" class="menu-unread">{{ unreadBooking > 99 ? '99+' : unreadBooking }}</span>
             </el-menu-item>
             <!-- ㉕ 我的报修：学生提交/跟进设备报修（入口在实验室设备页的
                  "报修"按钮，这里看处理进度时间线）。学生专属（后端 @RequireStudent） -->
             <el-menu-item v-if="userInfo?.role !== 'admin'" index="/manager/myrepair">
               <el-icon><Tools /></el-icon>
               <span>我的报修</span>
-              <span v-if="unread > 0" class="menu-unread">{{ unread > 99 ? '99+' : unread }}</span>
+              <span v-if="unreadRepair > 0" class="menu-unread">{{ unreadRepair > 99 ? '99+' : unreadRepair }}</span>
             </el-menu-item>
             <!-- 用户管理：只对管理员显示。隐藏菜单只是"看不到入口"，
                  后端接口还有 require_admin 兜底——直接输 URL 会被路由守卫 + 接口 403 双重拦截 -->
@@ -129,24 +129,26 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { Menu as IconMenu, School, Cpu, UserFilled, Opportunity, Calendar, Checked, ChatDotRound, Document, Tools } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage, ElNotification } from 'element-plus'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useUser } from '@/stores/user'
 import { useNotice } from '@/stores/notice'
 import { connectWs, disconnectWs } from '@/utils/ws'
 import { logout } from '@/api/auth'
 
 const router = useRouter()
-const route = useRoute()
 
 // userInfo：右上角显示姓名和头像（响应式——资料页改了 name/avatar 后这里自动刷新）；
 // clearLoginData：退出登录用，localStorage 和内存里的 userInfo 一起清，
 // 避免残留上一个用户的姓名（详见 utils/user.js）
 const { userInfo, clearLoginData } = useUser()
-// ⑲ 审核通知状态：unread 未读数（菜单徽标）、last 最近一条（页面 watch 刷新用）
-const { unread, pushNotice, fetchUnread, clearUnread } = useNotice()
+// ⑲ 审核通知状态：unread 合计（首页徽标=总入口）、unreadBooking/unreadRepair
+// 分类型（㉖ 徽标分流：我的预约只亮 booking_review、我的报修只亮 repair_update）、
+// last 最近一条（页面 watch 刷新用）。㉗·续 徽标持久：清除动作移入
+// mybooking/myrepair 页面顶部的"知道了"横幅（clearUnread 只在那里被调用）
+const { unread, unreadBooking, unreadRepair, pushNotice, fetchUnread } = useNotice()
 
 // ==================== ⑲ WebSocket 审核通知（学生登录即连、退出即断） ====================
 // WS 不依赖页面焦点：后台标签页/最小化也能收（和看板的 focus 补刷互补）。
@@ -171,7 +173,7 @@ function handleWsMessage(msg) {
     pushNotice(msg) // 徽标 + 页面刷新联动（myrepair/myrepairdetail watch last）
     // ㉕ 报修进展弹窗：驳回=warning，完成=success，受理/维修中=info（中性色）
     const type = msg.status === 4 ? 'warning' : msg.status === 3 ? 'success' : 'info'
-    const titleMap = { 1: '报修单已受理', 2: '报修单维修中', 3: '报修单已完成', 4: '报修单已驳回' }
+    const titleMap = { 1: '报修单已受理', 2: '报修单维修中', 3: '报修单已完成', 4: '报修单已驳回', 6: '追加报修已并入' }
     ElNotification({
       title: titleMap[msg.status] || '报修单状态更新',
       message: msg.message,
@@ -220,16 +222,9 @@ onBeforeUnmount(() => {
   disconnectWs()
 })
 
-// 进入首页/我的预约/我的报修（通知的三处展示页）→ 徽标清零：看过了就不再提醒
-watch(
-  () => route.path,
-  (path) => {
-    if (path === '/manager/home' || path === '/manager/mybooking'
-        || path === '/manager/myrepair' || path.startsWith('/manager/myrepair/')) {
-      clearUnread()
-    }
-  }
-)
+// ㉗·续 徽标持久：不再"进页面即清"（此前徽标在你点进我的预约/我的报修的
+// 瞬间被清掉，菜单上永远看不到——用户两轮反馈）。改为页面顶部未读横幅 +
+// "知道了"按钮显式清除（mybooking/myrepair 各清各的类型），见两页模板。
 
 // 下拉菜单里点了某一项时触发，command 就是被点那一项上写的 command 值
 const handleCommand = async (command) => {

@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS equipment_repair (
     fault_type    VARCHAR(32)  NOT NULL                COMMENT '故障类型：无法启动/功能异常/硬件损坏/网络连接异常/配件缺失/其他',
     description   TEXT         NOT NULL                COMMENT '故障描述（学生填写，现象/发生时间/已观察情况）',
     priority      TINYINT      NOT NULL DEFAULT 0      COMMENT '优先级：0=普通，1=紧急（学生可填，管理员受理时可改）',
-    status        INT          NOT NULL                COMMENT '状态：0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回',
+    fault_count   INT          NOT NULL DEFAULT 1      COMMENT '㉗ 影响台数：同一型号 quantity>1 台时部分停用（受理时管理员填，1..设备库存；提交时默认 1=一台报修一台故障）。预约侧有效库存 = equipment.quantity - fault_count',
+    status        INT          NOT NULL                COMMENT '状态：0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回，5=待确认追加，6=已并入（5/6 为追加报修单专属，见 parent_id）',
+    parent_id     INT          NULL                    COMMENT '㉗·续 追加报修单挂靠的原报修单ID（status=5 待确认追加/6 已并入时非空；主单恒 NULL，自引用外键）',
     assignee_id   INT          NULL                    COMMENT '维修负责人 ID（外键 → user.id，可空=未分配；不建独立维修人员角色）',
     accept_remark VARCHAR(255) NULL                    COMMENT '受理说明（管理员受理时填写，可空）',
     reject_reason VARCHAR(255) NULL                    COMMENT '驳回原因（驳回时必填）',
@@ -46,7 +48,8 @@ CREATE TABLE IF NOT EXISTS equipment_repair (
     CONSTRAINT equipment_repair_ibfk_1 FOREIGN KEY (equipment_id) REFERENCES equipment (id),
     CONSTRAINT equipment_repair_ibfk_2 FOREIGN KEY (lab_id) REFERENCES lab (id),
     CONSTRAINT equipment_repair_ibfk_3 FOREIGN KEY (reporter_id) REFERENCES `user` (id),
-    CONSTRAINT equipment_repair_ibfk_4 FOREIGN KEY (assignee_id) REFERENCES `user` (id)
+    CONSTRAINT equipment_repair_ibfk_4 FOREIGN KEY (assignee_id) REFERENCES `user` (id),
+    CONSTRAINT equipment_repair_ibfk_5 FOREIGN KEY (parent_id) REFERENCES equipment_repair (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='设备报修单';
 
 CREATE TABLE IF NOT EXISTS repair_log (

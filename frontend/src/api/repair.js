@@ -13,20 +13,22 @@
  * （myrepairdetail.vue）看维修全过程；管理员"设备报修管理"页
  * （repairadmin.vue，阶段三）+ 报修详情页（repairdetail.vue）处理全流程。
  *
- * 状态机五态（和 equipment_repair.status 注释一致）：
- * 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回。
- * 结束态（3/4）不可再流转——如需重新维修，重新提交报修单。
+ * 状态机（和 equipment_repair.status 注释一致）：
+ * 0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回；
+ * 5=待确认追加（追加报修单），6=已并入（追加报修单，结束态）。
+ * 结束态（3/4/6）不可再流转——如需重新维修，重新提交报修单。
  */
 
 import request from '@/utils/request'
 
 /** 提交报修：POST /api/repair。
- *  传 {equipment_id, fault_type, description, priority?, file_ids?}——
+ *  传 {equipment_id, fault_type, description, priority?, fault_count?, file_ids?}——
  *  lab_id 不用传（后端从设备所属实验室拷快照）；priority 0=普通 1=紧急，
- *  缺省普通；file_ids 是"先调上传接口拿到 id 的图片"列表（最多 3 张，
- *  只挂本人上传且未挂过单的图片）。
- *  后端校验：设备存在、同设备无未结束报修单（有则 400 带现有工单号）、
- *  fault_type ≤32 字、description 5~1000 字。新单一律待受理（0） */
+ *  缺省普通；fault_count 影响台数 1..设备库存（缺省 1）；file_ids 是
+ *  "先调上传接口拿到 id 的图片"列表（最多 3 张，只挂本人上传且未挂过单的图片）。
+ *  后端校验：设备存在、fault_type ≤32 字、description 5~1000 字。
+ *  撞上"别人的"未结束工单时本单自动转为追加报修单（5=待确认追加）挂到原单
+ *  下，管理员在原单详情采纳（fault_count 合并）或驳回；撞上自己的工单仍 400 */
 export function submitRepair(data) {
   return request.post('/api/repair', data)
 }
@@ -74,10 +76,18 @@ export function acceptRepair(id, data) {
   return request.post(`/api/repair/${id}/accept`, data)
 }
 
-/** 驳回：POST /api/repair/{id}/reject（待受理→已驳回）。
- *  传 {reject_reason}（必填，≤255 字），不碰设备、不删记录 */
+/** 驳回：POST /api/repair/{id}/reject（待受理→已驳回；待确认追加→已驳回）。
+ *  传 {reject_reason}（必填，≤255 字），不碰设备、不删记录；
+ *  驳回主单时级联驳回其名下待确认追加单 */
 export function rejectRepair(id, data) {
   return request.post(`/api/repair/${id}/reject`, data)
+}
+
+/** ㉗·续 采纳追加报修：POST /api/repair/{id}/appends/{appendId}/accept。
+ *  原单须已受理/维修中，追加单 5→6、fault_count 合并进原单（超库存 400）。
+ *  无请求体；追加单本人会收到"追加报修已并入"通知 */
+export function acceptAppendRepair(id, appendId) {
+  return request.post(`/api/repair/${id}/appends/${appendId}/accept`)
 }
 
 /** 分配维修负责人：POST /api/repair/{id}/assign（仅已受理/维修中可分配）。
@@ -105,4 +115,11 @@ export function addRepairProgress(id, data) {
  *  hint 非空 = 设备仍停用且原因非本单，需到设备管理确认 */
 export function completeRepair(id, data) {
   return request.post(`/api/repair/${id}/complete`, data)
+}
+
+/** ㉗ 调整影响台数：POST /api/repair/{id}/fault-count（仅已受理/维修中可调）。
+ *  传 {fault_count}（1..设备库存）——先后发现新故障时管理员追加台数，
+ *  预约侧有效库存立即按新值扣减；不流转状态，记 ADJUST_FAULT 日志 */
+export function adjustRepairFaultCount(id, data) {
+  return request.post(`/api/repair/${id}/fault-count`, data)
 }

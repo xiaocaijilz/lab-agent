@@ -17,7 +17,11 @@ export function getUnreadNotifications() {
   return request.get('/api/notifications/unread')
 }
 
-/** 全部标记已读：POST /api/notifications/read-all。学生进首页/我的预约 = 看过了 */
-export function markAllNotificationsRead() {
-  return request.post('/api/notifications/read-all')
+/**
+ * 标记已读：POST /api/notifications/read-all。
+ * 学生进首页 = 全部；㉖ 起可传 config { params: { type } } 只清一类
+ * （进我的预约 type=booking_review、进我的报修 type=repair_update）。
+ */
+export function markAllNotificationsRead(config) {
+  return request.post('/api/notifications/read-all', null, config)
 }

@@ -14,16 +14,21 @@ import com.lab.booking.dto.response.EquipmentOut;
 import com.lab.booking.dto.response.PageData;
 import com.lab.booking.entity.Booking;
 import com.lab.booking.entity.Equipment;
+import com.lab.booking.entity.EquipmentRepair;
 import com.lab.booking.entity.Lab;
 import com.lab.booking.mapper.BookingMapper;
 import com.lab.booking.mapper.EquipmentMapper;
+import com.lab.booking.mapper.EquipmentRepairMapper;
 import com.lab.booking.mapper.LabMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 设备业务逻辑，1:1 对齐 services/equipment.py（错误文案逐字一致）。
@@ -38,15 +43,18 @@ public class EquipmentService {
     private final EquipmentMapper equipmentMapper;
     private final LabMapper labMapper;
     private final BookingMapper bookingMapper;
+    private final EquipmentRepairMapper equipmentRepairMapper;
     private final AppCache appCache;
     private final Duration equipTtl;
 
     public EquipmentService(EquipmentMapper equipmentMapper, LabMapper labMapper,
-                            BookingMapper bookingMapper, AppCache appCache,
+                            BookingMapper bookingMapper, EquipmentRepairMapper equipmentRepairMapper,
+                            AppCache appCache,
                             @Value("${app.cache.equip-ttl-seconds:600}") long equipTtlSeconds) {
         this.equipmentMapper = equipmentMapper;
         this.labMapper = labMapper;
         this.bookingMapper = bookingMapper;
+        this.equipmentRepairMapper = equipmentRepairMapper;
         this.appCache = appCache;
         this.equipTtl = Duration.ofSeconds(equipTtlSeconds);
     }
@@ -62,13 +70,38 @@ public class EquipmentService {
                     equipmentMapper::selectAllWithLab, EquipmentOut.class);
             List<EquipmentOut> filtered = labId == null ? all
                     : all.stream().filter(e -> labId.equals(e.getLabId())).toList();
-            return Result.success(PageData.of(filtered, page, pageSize));
+            PageData<EquipmentOut> pageData = PageData.of(filtered, page, pageSize);
+            // ㉗·续 缓存对象不可写（subList 视图会污染缓存里的整表行）：
+            // 拷贝本页记录再富化维修中台数——富化在缓存之后做，报修变化即时可见
+            List<EquipmentOut> records = new ArrayList<>(pageData.items());
+            enrichRepairFault(records);
+            return Result.success(new PageData<>(pageData.total(), records));
         }
 
         // keyword 查询：LIKE 语义（四列 OR、%/_ 通配符）留在数据库，不进缓存
         IPage<EquipmentOut> p = equipmentMapper.selectPageWithLab(
                 new Page<>(page, pageSize), labId, kw.isEmpty() ? null : kw);
+        enrichRepairFault(p.getRecords());
         return Result.success(new PageData<>(p.getTotal(), p.getRecords()));
+    }
+
+    /**
+     * ㉗·续 富化"维修中台数"：批量查本页设备未结束工单（已受理/维修中）的
+     * fault_count，一设备一未结束工单（唯一索引）保证至多一行，fault 为 null
+     * 的存量行按 1 台兜底。部分停用徽标/预约按钮禁用条件的唯一数据源。
+     */
+    private void enrichRepairFault(List<EquipmentOut> outs) {
+        if (outs == null || outs.isEmpty()) {
+            return;
+        }
+        List<Long> ids = outs.stream().map(EquipmentOut::getId).toList();
+        Map<Long, Integer> faultByEquip = new HashMap<>();
+        equipmentRepairMapper.selectList(new LambdaQueryWrapper<EquipmentRepair>()
+                        .in(EquipmentRepair::getEquipmentId, ids)
+                        .in(EquipmentRepair::getStatus, RepairService.ST_ACCEPTED, RepairService.ST_IN_PROGRESS))
+                .forEach(r -> faultByEquip.merge(r.getEquipmentId(),
+                        r.getFaultCount() != null ? r.getFaultCount() : 1, Integer::sum));
+        outs.forEach(o -> o.setRepairFaultCount(faultByEquip.getOrDefault(o.getId(), 0)));
     }
 
     public Result<EquipmentOut> createEquipment(EquipmentCreateRequest data) {
@@ -228,7 +261,7 @@ public class EquipmentService {
 
     static EquipmentOut toOut(Equipment equip, Lab lab) {
         // lab 传 null 时填空值——防御性兜底（lab_id 是外键且刚校验过存在，正常不可能为 None）
-        return new EquipmentOut(
+        EquipmentOut out = new EquipmentOut(
                 equip.getId(), equip.getLabId(),
                 lab != null ? lab.getName() : "",
                 lab != null ? lab.getLocation() : "",
@@ -238,5 +271,8 @@ public class EquipmentService {
                 equip.getName(), equip.getSpec(), equip.getQuantity(),
                 equip.getDescription(), equip.getImg(), equip.getStatus(),
                 equip.getDisableReason(), equip.getCreateTime());
+        // ㉗·续 单条响应（新建/更新/详情）没有列表富化路径，维修中台数置 0
+        out.setRepairFaultCount(0);
+        return out;
     }
 }

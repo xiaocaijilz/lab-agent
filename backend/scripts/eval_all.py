@@ -22,6 +22,15 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent  # scripts/
 BACKEND = BASE.parent
 
+# Windows 控制台默认 GBK：汇总行的 emoji（⏭✅❌⚠）打印会抛
+# UnicodeEncodeError 崩掉整个汇总（分档报告已落盘，但退出码 1 误报）。
+# 与子进程同款环境变量，统一 UTF-8 输出
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 # 顺序即"查得到 → 分得对 → 答得忠 → 办得成 → 过程对"的闭环顺序。
 # out_name 是相对 backend cwd 的路径（子进程 cwd=BACKEND，脚本原样写该路径）
 STAGES = [

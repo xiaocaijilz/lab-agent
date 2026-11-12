@@ -51,8 +51,25 @@ public class EquipmentRepair {
     /** 优先级：0=普通，1=紧急（学生可填，管理员受理时可改） */
     private Integer priority;
 
-    /** 状态：0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回 */
+    /**
+     * ㉗ 影响台数（部分停用）：同一设备型号有 quantity>1 台，报修通常只坏其中
+     * 几台。受理时管理员填写（缺省 1，上限=equipment.quantity）。可用性数学：
+     * 有效库存 = quantity - fault_count，预约侧按有效库存放行；fault_count 达到
+     * 库存即等同整型号不可约。提交时默认 1（一台报修=一台故障）。
+     */
+    private Integer faultCount;
+
+    /** 状态：0=待受理，1=已受理，2=维修中，3=已完成，4=已驳回，
+     *  5=待确认追加（追加报修单），6=已并入（追加报修单，结束态） */
     private Integer status;
+
+    /**
+     * ㉗·续 追加报修单挂靠的原报修单ID：status=5/6 时非空，主单恒 NULL。
+     * 同一设备已有未结束工单时，其他学生提交的报修转为追加单挂到原单下，
+     * 管理员在原单详情采纳（fault_count 合并）或驳回——"先后发现同型号
+     * 设备 A/B 先后坏"时 B 的报修不再被 400 吞掉（管理员有采纳依据）。
+     */
+    private Long parentId;
 
     /** 维修负责人 ID（外键 → user.id，可空=未分配；不建独立维修人员角色） */
     private Long assigneeId;
@@ -140,6 +157,22 @@ public class EquipmentRepair {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getParentId() {
+        return parentId;
+    }
+
+    public void setParentId(Long parentId) {
+        this.parentId = parentId;
+    }
+
+    public Integer getFaultCount() {
+        return faultCount;
+    }
+
+    public void setFaultCount(Integer faultCount) {
+        this.faultCount = faultCount;
     }
 
     public Long getAssigneeId() {

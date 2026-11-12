@@ -6,6 +6,7 @@ import com.lab.booking.dto.request.RepairAcceptRequest;
 import com.lab.booking.dto.request.RepairAssignRequest;
 import com.lab.booking.dto.request.RepairCompleteRequest;
 import com.lab.booking.dto.request.RepairCreateRequest;
+import com.lab.booking.dto.request.RepairFaultCountRequest;
 import com.lab.booking.dto.request.RepairProgressRequest;
 import com.lab.booking.dto.request.RepairRejectRequest;
 import com.lab.booking.dto.request.RepairStartRequest;
@@ -115,13 +116,23 @@ public class RepairController {
         return repairService.accept(repairId, data, UserContext.get());
     }
 
-    /** 驳回：待受理（0）→ 已驳回（4），原因必填，不碰设备 */
+    /** 驳回：待受理（0）→ 已驳回（4），原因必填，不碰设备；
+     *  待确认追加（5）→ 已驳回（4）；驳回主单时级联驳回其名下待确认追加单 */
     @RequireAdmin
     @AuditOperation(module = "报修管理", action = "驳回")
     @PostMapping("/{repair_id}/reject")
     public Result<Void> reject(@PathVariable("repair_id") Long repairId,
                                @Valid @RequestBody RepairRejectRequest data) {
         return repairService.reject(repairId, data, UserContext.get());
+    }
+
+    /** ㉗·续 采纳追加报修：原单须已受理/维修中，追加单 5→6，fault_count 合并进原单 */
+    @RequireAdmin
+    @AuditOperation(module = "报修管理", action = "采纳追加报修")
+    @PostMapping("/{repair_id}/appends/{append_id}/accept")
+    public Result<Void> acceptAppend(@PathVariable("repair_id") Long repairId,
+                                     @PathVariable("append_id") Long appendId) {
+        return repairService.acceptAppend(repairId, appendId, UserContext.get());
     }
 
     /** 分配维修负责人：仅已受理/维修中可分配，不流转状态 */
@@ -149,6 +160,16 @@ public class RepairController {
     public Result<Void> addProgress(@PathVariable("repair_id") Long repairId,
                                     @Valid @RequestBody RepairProgressRequest data) {
         return repairService.addProgress(repairId, data, UserContext.get());
+    }
+
+    /** ㉗ 调整影响台数：仅已受理/维修中（先后发现新故障时管理员追加台数），
+     *  预约侧有效库存立即按新值扣减；不流转状态，记 ADJUST_FAULT 日志 */
+    @RequireAdmin
+    @AuditOperation(module = "报修管理", action = "调整影响台数")
+    @PostMapping("/{repair_id}/fault-count")
+    public Result<Void> adjustFaultCount(@PathVariable("repair_id") Long repairId,
+                                         @Valid @RequestBody RepairFaultCountRequest data) {
+        return repairService.adjustFaultCount(repairId, data, UserContext.get());
     }
 
     /** 确认维修完成：维修中（2）→ 已完成（3）；勾选"恢复可预约"则按本单恢复设备 */

@@ -30,7 +30,33 @@
         "
       ></span>
       <span style="font-size: 20px; font-weight: bold; color: #303133">我的预约</span>
+      <!-- ㉗·续 "知道了"按钮放标题行右上角（横幅只留提示文案），有未读才显示 -->
+      <el-button
+        v-if="unreadBooking > 0"
+        type="primary"
+        size="small"
+        style="margin-left: auto"
+        @click="ackBooking"
+      >
+        知道了
+      </el-button>
     </div>
+
+    <!-- ㉗·续 未读横幅：徽标持久化后进入本页不再自动清徽标（此前点进本页的
+         动作会杀死菜单上的徽标，用户两轮反馈"徽标没修好"）。改为页面顶部
+         横幅显式提示，点"知道了"才清除（本地清零 + 落库标记已读），
+         横幅随 unreadBooking 归零自动消失 -->
+    <el-alert
+      v-if="unreadBooking > 0"
+      type="info"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 16px"
+    >
+      <template #title>
+        <span>你有 {{ unreadBooking }} 条新的预约审核结果</span>
+      </template>
+    </el-alert>
 
     <!-- 预约表格：v-loading 在请求期间盖转圈遮罩。
          只显示当前登录用户自己的预约（后端按 token 里的人过滤），
@@ -228,8 +254,15 @@ onMounted(() => {
 // ⑲ 人正停在本页时收到审核推送 → 列表立刻刷新（状态列当场变色），不用手动刷新。
 // 每条通知都是新对象引用，watch(last) 每次推送都会触发；不在本页时组件已卸载，
 // 下次进来自有 onMounted 拉最新数据
-const { last } = useNotice()
+const { last, unreadBooking, clearUnread } = useNotice()
 watch(last, () => {
   loadList()
 })
+
+/** ㉗·续 点"知道了"：显式清除本页对应类型的未读（本地清零 + 落库标记已读），
+ *  菜单上的"我的预约"徽标随之熄灭（clearUnread('booking_review') 只清预约类，
+ *   不动"我的报修"徽标——㉖ 徽标分流） */
+function ackBooking() {
+  clearUnread('booking_review')
+}
 </script>
