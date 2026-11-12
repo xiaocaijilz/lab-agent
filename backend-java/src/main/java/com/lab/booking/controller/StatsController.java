@@ -7,6 +7,7 @@ import com.lab.booking.handler.RequireAdmin;
 import com.lab.booking.service.StatsService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -25,11 +26,13 @@ public class StatsController {
         this.statsService = statsService;
     }
 
-    /** 看板总览：五个 KPI + 近 7 天趋势 + 状态分布 + 实验室热度 TOP5 */
+    /** 看板总览：五个 KPI + 近 N 天趋势 + 状态分布 + 实验室热度 TOP5。
+     *  days = 趋势窗口（7/30，默认 7；前端"近 7 天/近 30 天"切换用） */
     @RequireAdmin
     @GetMapping("/overview")
-    public Result<StatsOverviewOut> overview() {
-        return statsService.overview();
+    public Result<StatsOverviewOut> overview(
+            @RequestParam(value = "days", defaultValue = "7") int days) {
+        return statsService.overview(days);
     }
 
     /** AI 面板：近 7 天会话用量聚合（ai_usage 表，Python AI 服务写入） */

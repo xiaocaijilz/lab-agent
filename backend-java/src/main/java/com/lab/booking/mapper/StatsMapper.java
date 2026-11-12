@@ -3,6 +3,7 @@ package com.lab.booking.mapper;
 import com.lab.booking.dto.response.LabTopOut;
 import com.lab.booking.dto.response.StatusPointOut;
 import com.lab.booking.dto.response.TrendPointOut;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
@@ -36,11 +37,17 @@ public interface StatsMapper {
     @Select("SELECT COUNT(*) FROM booking WHERE status = 1")
     long countPendingBookings();
 
-    /** 近 7 天（含今天）每天新增预约量；date 用 DATE_FORMAT 返回字符串，服务层补零 */
+    /** ㉕ 待处理报修数 = 待受理（0）——管理端要立刻响应的口径（已受理/维修中
+     *  已在处理中，看板 KPI 只突出"还没人接"的）。 */
+    @Select("SELECT COUNT(*) FROM equipment_repair WHERE status = 0")
+    long countPendingRepairs();
+
+    /** 近 N 天（含今天）每天新增预约量；date 用 DATE_FORMAT 返回字符串，服务层补零。
+     *  start 由服务层算好（today - N + 1），避免在 SQL 里做 INTERVAL 表达式拼接 */
     @Select("SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS date, COUNT(*) AS count "
-            + "FROM booking WHERE create_time >= CURDATE() - INTERVAL 6 DAY "
+            + "FROM booking WHERE create_time >= #{start} "
             + "GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d')")
-    List<TrendPointOut> trend7d();
+    List<TrendPointOut> trendSince(@Param("start") String start);
 
     /** 全部预约按五态状态分组（含已过期/已取消，看板要的是全貌不是只看有效） */
     @Select("SELECT status, COUNT(*) AS count FROM booking GROUP BY status")
@@ -54,12 +61,18 @@ public interface StatsMapper {
     List<LabTopOut> labTop30d();
 
     /** 近 7 天 AI 会话聚合（user_id 非空 = 真实登录用户，排除评测直连流量）。
-     *  key 是列名小写：sessions / prompt_tokens / completion_tokens / avg_rounds / rag_hits */
+     *  key 是列名小写：sessions / prompt_tokens / completion_tokens / avg_rounds /
+     *  rag_hits / tool_success / tool_fail / avg_response_ms。
+     *  后三项来自 ⑳.5 ai_usage 新增列（Python 会话落库记录）：成功率由前端用
+     *  success/(success+fail) 计算，0/0（没调工具）时展示"—"而不是 100%。 */
     @Select("SELECT COUNT(*) AS sessions, "
             + "IFNULL(SUM(prompt_tokens), 0) AS prompt_tokens, "
             + "IFNULL(SUM(completion_tokens), 0) AS completion_tokens, "
             + "IFNULL(AVG(tool_rounds), 0) AS avg_rounds, "
-            + "IFNULL(SUM(rag_hits), 0) AS rag_hits "
+            + "IFNULL(SUM(rag_hits), 0) AS rag_hits, "
+            + "IFNULL(SUM(tool_success), 0) AS tool_success, "
+            + "IFNULL(SUM(tool_fail), 0) AS tool_fail, "
+            + "IFNULL(AVG(response_ms), 0) AS avg_response_ms "
             + "FROM ai_usage WHERE user_id IS NOT NULL AND create_time >= NOW() - INTERVAL 7 DAY")
     Map<String, Object> aiUsage7d();
 }

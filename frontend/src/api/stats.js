@@ -8,18 +8,21 @@
 import request from '@/utils/request'
 
 /** 看板总览：GET /api/stats/overview。
+ *  params.days = 趋势窗口（7 或 30，默认 7；看板"近 7 天/近 30 天"切换用）。
  *  返回 data：labs/equipment/users/today_bookings/pending_bookings 五个 KPI，
- *  trend = 近 7 天 [{date, count}]（后端已补零，无数据的日期也在），
+ *  trend = 近 N 天 [{date, count}]（后端已补零，无数据的日期也在），
  *  status_dist = [{status, count}]（0已取消/1待审核/2已通过/3已拒绝/4已过期），
  *  lab_top = 近 30 天热度 [{lab_name, count}] 最多 5 条 */
-export function getStatsOverview() {
-  return request.get('/api/stats/overview')
+export function getStatsOverview(params = {}) {
+  return request.get('/api/stats/overview', { params })
 }
 
 /** AI 面板：GET /api/stats/ai。
  *  返回 data：days=7，sessions/prompt_tokens/completion_tokens/cost_yuan/
- *  avg_rounds/rag_hits。只统计真实登录用户会话（ai_usage 表 user_id 非空，
- *  评测直连流量天然排除）；cost_yuan 按 DeepSeek 非高峰价估算 */
+ *  avg_rounds/rag_hits/tool_success/tool_fail/avg_response_ms。
+ *  只统计真实登录用户会话（ai_usage 表 user_id 非空，评测直连流量天然排除）；
+ *  cost_yuan 按 DeepSeek 非高峰价估算；成功率由前端按
+ *  tool_success/(tool_success+tool_fail) 计算（0/0 展示 —） */
 export function getAiStats() {
   return request.get('/api/stats/ai')
 }

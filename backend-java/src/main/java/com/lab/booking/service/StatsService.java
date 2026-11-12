@@ -1,5 +1,6 @@
 package com.lab.booking.service;
 
+import com.lab.booking.common.BusinessException;
 import com.lab.booking.common.Result;
 import com.lab.booking.dto.response.AiStatsOut;
 import com.lab.booking.dto.response.LabTopOut;
@@ -46,21 +47,26 @@ public class StatsService {
         this.bookingService = bookingService;
     }
 
-    /** 看板总览（管理员）：五个 KPI + 趋势 + 状态分布 + 实验室热度 TOP5 */
-    public Result<StatsOverviewOut> overview() {
+    /** 看板总览（管理员）：五个 KPI + 趋势 + 状态分布 + 实验室热度 TOP5。
+     *  days = 趋势窗口（7 或 30，前端近 7 天/近 30 天切换用），其它口径不变 */
+    public Result<StatsOverviewOut> overview(int days) {
+        if (days != 7 && days != 30) {
+            throw new BusinessException(400, "趋势窗口仅支持 7 或 30 天");
+        }
         // 先过期再数待审核：刚过时段的待审核单立刻反映到 KPI，不等 10 分钟定时任务
         int expired = bookingService.expireStaleSweep();
         if (expired > 0) {
             log.info("看板统计前惰性过期: {} 单", expired);
         }
 
+        LocalDate today = LocalDate.now();
+        String start = today.minusDays(days - 1).format(DAY_FMT);
         Map<String, Long> byDay = new LinkedHashMap<>();
-        for (TrendPointOut p : statsMapper.trend7d()) {
+        for (TrendPointOut p : statsMapper.trendSince(start)) {
             byDay.put(p.getDate(), p.getCount());
         }
         List<TrendPointOut> trend = new ArrayList<>();
-        LocalDate today = LocalDate.now();
-        for (int i = 6; i >= 0; i--) {
+        for (int i = days - 1; i >= 0; i--) {
             String day = today.minusDays(i).format(DAY_FMT);
             trend.add(new TrendPointOut(day, byDay.getOrDefault(day, 0L)));
         }
@@ -74,21 +80,37 @@ public class StatsService {
                 statsMapper.countUsers(),
                 statsMapper.countTodayBookings(),
                 statsMapper.countPendingBookings(),
+                statsMapper.countPendingRepairs(),
                 trend, statusDist, labTop);
         return Result.success(out);
     }
 
-    /** AI 面板（管理员）：近 7 天会话数/token/成本/平均工具轮数/RAG 命中 */
+    /** AI 面板（管理员）：近 7 天会话数/token/成本/平均工具轮数/RAG 命中 +
+     *  工具调用成败计数/平均响应耗时（⑳.5 新增，供看板"工具调用成功率/平均响应时间"） */
     public Result<AiStatsOut> aiStats() {
         Map<String, Object> row = statsMapper.aiUsage7d();
-        long sessions = ((Number) row.get("sessions")).longValue();
-        long prompt = ((Number) row.get("prompt_tokens")).longValue();
-        long completion = ((Number) row.get("completion_tokens")).longValue();
-        double avgRounds = ((Number) row.get("avg_rounds")).doubleValue();
-        long ragHits = ((Number) row.get("rag_hits")).longValue();
+        long sessions = longVal(row, "sessions");
+        long prompt = longVal(row, "prompt_tokens");
+        long completion = longVal(row, "completion_tokens");
+        double avgRounds = doubleVal(row, "avg_rounds");
+        long ragHits = longVal(row, "rag_hits");
+        long toolSuccess = longVal(row, "tool_success");
+        long toolFail = longVal(row, "tool_fail");
+        double avgResponseMs = doubleVal(row, "avg_response_ms");
         double costYuan = prompt / 1_000_000.0 * PRICE_PROMPT_PER_1M
                 + completion / 1_000_000.0 * PRICE_COMPLETION_PER_1M;
         return Result.success(new AiStatsOut(AI_WINDOW_DAYS, sessions, prompt, completion,
-                costYuan, avgRounds, ragHits));
+                costYuan, avgRounds, ragHits, toolSuccess, toolFail, avgResponseMs));
+    }
+
+    /** 聚合行取值兜底：SQL 用 IFNULL 保证非空，这里再防一手缺 key 的 mock/老数据 */
+    private static long longVal(Map<String, Object> row, String key) {
+        Number n = (Number) row.get(key);
+        return n == null ? 0L : n.longValue();
+    }
+
+    private static double doubleVal(Map<String, Object> row, String key) {
+        Number n = (Number) row.get(key);
+        return n == null ? 0.0 : n.doubleValue();
     }
 }

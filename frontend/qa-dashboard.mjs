@@ -2,6 +2,8 @@
  * ⑮ 首页看板浏览器验收：管理员看板（数据断言）+ 学生轻量首页
  * + AI 助手角色边界（2026-11-09：管理员菜单无入口 / 直输 URL 被守卫拦回 /
  * 接口 403 兜底，学生侧菜单与聊天不受影响）
+ * ⑳.5 新增：KPI 卡片跳转（含筛选参数落地）/ 趋势 7↔30 天切换 / AI 运行概览
+ * 四指标 / 待审核空态紧凑化
  *
  * 用法：node C:/Users/86187/.claude/skills/browser-automation/browser.mjs \
  *        http://localhost:5173/login --script ./qa-dashboard.mjs
@@ -45,6 +47,21 @@ export default async function run(page, ui) {
     }
   }
 
+  // 回首页并等三张图渲染完（跳转断言后复位用）
+  const backHome = async () => {
+    await page.goto('http://localhost:5173/manager/home')
+    await page.waitForFunction(() => document.querySelectorAll('.chart-card canvas').length >= 3, { timeout: 15000 })
+    await page.waitForTimeout(400)
+  }
+
+  // 趋势图当前 x 轴点数（7 或 30）——等切换生效用
+  const trendLen = async () => await mainWorld(`
+    const echartsUrl = performance.getEntriesByType('resource').map(r => r.name).find(n => n.includes('echarts_core.js'))
+    const echarts = await import(echartsUrl)
+    const el = [...document.querySelectorAll('.chart-card > div')].find(d => echarts.getInstanceByDom(d)?.getOption()?.series?.[0]?.type === 'line')
+    return el ? echarts.getInstanceByDom(el).getOption().xAxis[0].data.length : 0
+  `)
+
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(1500)
 
@@ -70,7 +87,9 @@ export default async function run(page, ui) {
       charts,
       kpi: [...document.querySelectorAll('.kpi-card')].map(c => c.innerText.replace(/\\n/g, ' | ')),
       ai: [...document.querySelectorAll('.ai-stat')].map(c => c.innerText.replace(/\\n/g, '=')),
-      pendingRows: document.querySelectorAll('.el-table__row').length
+      pendingRows: document.querySelectorAll('.el-table__row').length,
+      pendingEmpty: !!document.querySelector('.pending-empty'),
+      hasViewAll: !!document.querySelector('.chart-card .el-button--small')
     }
   `)
 
@@ -92,11 +111,76 @@ export default async function run(page, ui) {
     折线图7天趋势: !!line && line.xData.length === 7 && line.seriesData.length === 7,
     环形图五种状态: !!pie && pie.seriesData.length >= 1 && pie.seriesData.every(d => typeof d.name === 'string' && typeof d.value === 'number'),
     TOP5柱状图: !!bar && bar.yData.length >= 1 && bar.yData.length <= 5 && bar.seriesData.length === bar.yData.length,
-    五个KPI卡片: admin.kpi.length === 5 && admin.kpi.every(t => /[0-9]+/.test(t)),
-    AI面板六项: admin.ai.length === 6 && admin.ai.some(t => t.includes('预估成本')),
+    // ㉔ 起 6 张（新增"待处理报修"卡 → /manager/repairadmin?status=0）
+    六个KPI卡片: admin.kpi.length === 6 && admin.kpi.every(t => /[0-9]+/.test(t)),
+    AI概览四指标: admin.ai.length === 4
+      && ['会话数', 'Token', '工具调用成功率', '平均响应时间'].every(t => admin.ai.some(x => x.includes(t))),
     待审核表格行数对齐KPI: admin.pendingRows === Math.min(pendingKpi, 5),
+    待审核空态与数据互斥: admin.pendingRows > 0 ? !admin.pendingEmpty : admin.pendingEmpty,
+    查看全部入口: admin.hasViewAll,
     管理员菜单无AI助手: !adminMenu.includes('AI 助手')
   }
+
+  // ============ ⑳.5 KPI 卡片跳转（含筛选参数落地） ============
+  // 待审核 → /manager/bookingadmin?status=1，状态下拉应选中"待审核"
+  await page.keyboard.press('Escape') // 清残留浮层（幽灵遮罩会吞掉后续点击）
+  await page.locator('.kpi-card').nth(4).click()
+  await page.waitForURL('**/manager/bookingadmin?status=1', { timeout: 15000 })
+  await page.waitForFunction(() => document.querySelectorAll('.el-table').length > 0, { timeout: 15000 })
+  await page.waitForTimeout(500)
+  // 页面第一个 .el-select 是筛选栏的状态下拉（分页的每页条数是另一个）
+  const statusSelectText = await page.evaluate(() =>
+    document.querySelector('.el-select')?.innerText?.trim() ?? ''
+  )
+  adminChecks.待审核卡片跳转并自动筛选 = statusSelectText.includes('待审核')
+  await backHome()
+
+  // 今日新增预约 → ?date=YYYY-MM-DD（今天），日期筛选控件值 = 今天
+  await page.keyboard.press('Escape')
+  await page.locator('.kpi-card').nth(3).click()
+  await page.waitForURL('**/manager/bookingadmin?date=**', { timeout: 15000 })
+  await page.waitForTimeout(500)
+  const today = await page.evaluate(() => {
+    const d = new Date()
+    const p = n => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  })
+  const dateInputVal = await page.evaluate(() =>
+    document.querySelector('.el-date-editor input')?.value ?? ''
+  )
+  // 有数据行时：每行"创建时间"列（全页唯一的 datetime 格式单元格，
+  // 不能用 td:last-child——最后两列是创建时间+操作）都必须落在今天
+  const rowTimes = await page.evaluate(() =>
+    [...document.querySelectorAll('.el-table__row td')].map(td => td.innerText.trim())
+      .filter(t => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t))
+  )
+  adminChecks.今日卡片跳转日期筛选 = dateInputVal === today
+    && (rowTimes.length === 0 || rowTimes.every(t => t.startsWith(today)))
+  await backHome()
+
+  // 实验室总数 → /manager/lab（无筛选参数的普通跳转）
+  await page.keyboard.press('Escape')
+  await page.locator('.kpi-card').nth(0).click()
+  await page.waitForURL('**/manager/lab', { timeout: 15000 })
+  adminChecks.实验室总数卡片跳转 = page.url().includes('/manager/lab')
+  await backHome()
+
+  // ============ ⑳.5 趋势 7↔30 天切换 ============
+  await page.getByText('近30天', { exact: true }).click()
+  // 切换触发重新拉数，轮询 x 轴点数直到变 30（最多 10 秒）
+  let len = 0
+  for (let i = 0; i < 20 && len !== 30; i++) {
+    await page.waitForTimeout(500)
+    len = await trendLen()
+  }
+  adminChecks.切近30天趋势图30个点 = len === 30
+  await page.getByText('近7天', { exact: true }).click()
+  len = 0
+  for (let i = 0; i < 20 && len !== 7; i++) {
+    await page.waitForTimeout(500)
+    len = await trendLen()
+  }
+  adminChecks.切回近7天趋势图7个点 = len === 7
 
   // ============ 角色边界（2026-11-09：AI 助手从管理员端移除） ============
   // 守卫层：管理员直输 /manager/chat 应被 studentOnly 拦回首页

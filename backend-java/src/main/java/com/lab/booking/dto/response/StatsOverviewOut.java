@@ -14,6 +14,8 @@ public class StatsOverviewOut {
     private long users;
     private long todayBookings;
     private long pendingBookings;
+    /** ㉕ 待处理报修数（equipment_repair.status=0） */
+    private long pendingRepairs;
     private List<TrendPointOut> trend;
     private List<StatusPointOut> statusDist;
     private List<LabTopOut> labTop;
@@ -22,12 +24,14 @@ public class StatsOverviewOut {
     }
 
     public StatsOverviewOut(long labs, long equipment, long users, long todayBookings, long pendingBookings,
-                            List<TrendPointOut> trend, List<StatusPointOut> statusDist, List<LabTopOut> labTop) {
+                            long pendingRepairs, List<TrendPointOut> trend, List<StatusPointOut> statusDist,
+                            List<LabTopOut> labTop) {
         this.labs = labs;
         this.equipment = equipment;
         this.users = users;
         this.todayBookings = todayBookings;
         this.pendingBookings = pendingBookings;
+        this.pendingRepairs = pendingRepairs;
         this.trend = trend;
         this.statusDist = statusDist;
         this.labTop = labTop;
@@ -51,6 +55,10 @@ public class StatsOverviewOut {
 
     public long getPendingBookings() {
         return pendingBookings;
+    }
+
+    public long getPendingRepairs() {
+        return pendingRepairs;
     }
 
     public List<TrendPointOut> getTrend() {

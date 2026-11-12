@@ -32,8 +32,9 @@
       <span style="font-size: 20px; font-weight: bold; color: #303133">审核预约</span>
     </div>
 
-    <!-- 筛选栏：只有"按审核状态筛选"下拉（equ.vue 按实验室筛选下拉同款，
-         @change 立即刷新、clearable 清空=查全部）。
+    <!-- 筛选栏：状态下拉（equ.vue 按实验室筛选下拉同款，@change 立即刷新、
+         clearable 清空=查全部）+ ⑳.5 新增按创建日期筛选（看板"今日新增预约"
+         卡片跳转带 ?date=YYYY-MM-DD，进来自动筛当天；格式错误后端 400）。
          本页是管理员专属（菜单 v-if + 路由 requiresAdmin + 后端
          require_admin 三层拦截），学生的预约入口在实验室列表页 -->
     <div style="display: flex; align-items: center; margin-bottom: 16px">
@@ -52,6 +53,15 @@
         <el-option label="已通过" :value="2" />
         <el-option label="已过期" :value="4" />
       </el-select>
+      <el-date-picker
+        v-model="dateFilter"
+        type="date"
+        value-format="YYYY-MM-DD"
+        placeholder="按创建日期筛选"
+        clearable
+        style="width: 170px; margin-right: 12px"
+        @change="handleSearch"
+      />
       <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
       <el-button :icon="RefreshLeft" @click="handleReset">重置</el-button>
       <!-- 批量操作：只对待审核行生效（勾选列也只允许勾待审核，见 isSelectable），
@@ -153,9 +163,12 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { CircleCheck, CircleClose, RefreshLeft, Search } from '@element-plus/icons-vue'
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
 import { approveBooking, getAdminBookings, rejectBooking } from '@/api/booking'
+
+const route = useRoute()
 
 // 预约状态五态映射（和学生端 mybooking.vue 里的 STATUS_MAP 保持同一份
 // 文案/颜色——项目没有共享工具层，两处内联，改的时候两处一起改；
@@ -190,10 +203,12 @@ const list = ref([])
 const total = ref(0)
 const loading = ref(false)
 
-// 查询条件：页码 / 每页条数 / 审核状态筛选（空串 = 不筛选，查全部）
+// 查询条件：页码 / 每页条数 / 审核状态筛选（空串 = 不筛选，查全部）/
+// 创建日期筛选（空串 = 不筛；看板"今日新增预约"卡片带 ?date= 跳进来）
 const page = ref(1)
 const pageSize = ref(10)
 const statusFilter = ref('')
+const dateFilter = ref('')
 
 // 批量操作勾中的行（只有待审核可选，见 isSelectable）；
 // el-table 数据刷新后勾选会自动清空并触发 selection-change 同步这里
@@ -217,16 +232,18 @@ function formatTime(value) {
 }
 
 /** 拉列表：把当前查询条件发给后端（axios 不会把 undefined 拼进 query，
- *  后端收不到 status 参数就按"不筛选"处理）。
+ *  后端收不到参数就按"不筛选"处理）。
  *  注意不能写 statusFilter.value || undefined：状态 0（已取消）是 falsy，
- *  会被 || 吞掉变成"不筛选"，必须显式判断空串 */
+ *  会被 || 吞掉变成"不筛选"，必须显式判断空串（dateFilter 是日期字符串，
+ *  没有 0 值问题，但保持同一写法对称） */
 async function loadList() {
   loading.value = true
   try {
     const res = await getAdminBookings({
       page: page.value,
       page_size: pageSize.value,
-      status: statusFilter.value === '' ? undefined : statusFilter.value
+      status: statusFilter.value === '' ? undefined : statusFilter.value,
+      date: dateFilter.value === '' ? undefined : dateFilter.value
     })
     list.value = res.data.items
     total.value = res.data.total
@@ -381,9 +398,10 @@ function handleSearch() {
   loadList()
 }
 
-/** 重置：清空状态筛选 + 回到第一页，等价于"查全部" */
+/** 重置：清空状态/日期筛选 + 回到第一页，等价于"查全部" */
 function handleReset() {
   statusFilter.value = ''
+  dateFilter.value = ''
   page.value = 1
   loadList()
 }
@@ -399,8 +417,23 @@ function handleCurrentChange() {
   loadList()
 }
 
-// 进页面：拉第一页列表
+// 进页面：先消化 URL query 再拉第一页列表。
+// 看板两张卡片跳转带筛选参数：?status=1（待审核）/ ?date=YYYY-MM-DD（今天）。
+// query 只在 onMounted 读一次（Home→本页是不同路由组件，必然重新挂载；
+// 已在本页时改侧边栏不会带 query，无需 watch 路由变化）
 onMounted(() => {
+  // 状态参数：必须是 0~4 的数字串，其它值当没传（后端 @Min/@Max 会 400，
+  // 提前挡掉避免一个坏链接弹报错）
+  const qs = String(route.query.status ?? '')
+  if (/^[0-4]$/.test(qs)) {
+    statusFilter.value = Number(qs)
+  }
+  // 日期参数：必须是 YYYY-MM-DD 形状，格式错误当没传（后端会 400，
+  // 同样提前挡掉；严谨日期校验交给后端 LocalDate.parse 兜底）
+  const qd = String(route.query.date ?? '')
+  if (/^\d{4}-\d{2}-\d{2}$/.test(qd)) {
+    dateFilter.value = qd
+  }
   loadList()
 })
 </script>

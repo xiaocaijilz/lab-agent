@@ -1,7 +1,11 @@
 <template>
   <!-- ⑮ 管理员首页看板：白卡片整体风格与其它管理页一致。
        排版原则：区块间 24px、卡片内 20px+ 的呼吸感，AI 面板用轻量横条
-       （辅助信息不抢 KPI/图表的主视觉权重） -->
+       （辅助信息不抢 KPI/图表的主视觉权重）。
+       ⑳.5 优化：五个 KPI 卡片可点击跳转（hover 上浮+阴影）；趋势图 7/30 天切换；
+       Tooltip 全图 confine+appendToBody（提示框与图例不重叠）；待审核空态紧凑化；
+       AI 面板改为独立的"AI 运行概览"（会话数/Token/工具调用成功率/平均响应时间）。
+       AI 监控详情页暂缓（规划接入 Langfuse 后另开） -->
   <div
     v-loading="loading"
     style="
@@ -38,9 +42,19 @@
       <el-button :icon="Refresh" :loading="loading" @click="refreshAll">刷新</el-button>
     </div>
 
-    <!-- KPI 卡片行：五个核心数字，用 flex 均分（el-col 24 格除不尽 5） -->
-    <div style="display: flex; gap: 20px; margin-bottom: 24px">
-      <div v-for="card in kpiCards" :key="card.label" class="kpi-card">
+    <!-- KPI 卡片行：五个核心数字，用 flex 均分（el-col 24 格除不尽 5）。
+         ⑳.5 全部可点击跳转对应管理页（今日/待审核带筛选参数），
+         hover 上浮 + 阴影 + 手型（.kpi-card--link） -->
+    <div class="kpi-row">
+      <div
+        v-for="card in kpiCards"
+        :key="card.label"
+        class="kpi-card kpi-card--link"
+        role="button"
+        :tabindex="0"
+        @click="goKpi(card)"
+        @keydown.enter="goKpi(card)"
+      >
         <div class="kpi-icon" :style="{ backgroundColor: card.bg, color: card.color }">
           <el-icon :size="24"><component :is="card.icon" /></el-icon>
         </div>
@@ -51,32 +65,40 @@
       </div>
     </div>
 
-    <!-- 趋势 + 状态分布 -->
+    <!-- 趋势 + 状态分布（响应式：窄屏单列堆叠） -->
     <el-row :gutter="24" style="margin-bottom: 24px">
-      <el-col :span="14">
+      <el-col :xs="24" :sm="24" :md="14">
         <div class="chart-card">
-          <div class="chart-title">近 7 天预约趋势</div>
-          <div ref="trendRef" style="height: 260px"></div>
+          <div class="chart-title-row">
+            <div class="chart-title">预约趋势</div>
+            <!-- ⑳.5 近 7 天/近 30 天切换：切换即重新拉真实数据（days 参数），
+                 不打前端的二次聚合主意——数据以后端为准 -->
+            <el-radio-group v-model="trendDays" size="small" @change="refreshAll">
+              <el-radio-button :value="7">近7天</el-radio-button>
+              <el-radio-button :value="30">近30天</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div ref="trendRef" class="chart-box" style="height: 260px"></div>
         </div>
       </el-col>
-      <el-col :span="10">
+      <el-col :xs="24" :sm="24" :md="10">
         <div class="chart-card">
           <div class="chart-title">预约状态分布</div>
-          <div ref="statusRef" style="height: 260px"></div>
+          <div ref="statusRef" class="chart-box" style="height: 260px"></div>
         </div>
       </el-col>
     </el-row>
 
     <!-- 实验室热度 + 待审核快捷列表 -->
     <el-row :gutter="24" style="margin-bottom: 24px">
-      <el-col :span="10">
+      <el-col :xs="24" :sm="24" :md="10">
         <div class="chart-card">
           <div class="chart-title">实验室热度 TOP5（近 30 天）</div>
-          <div v-if="hasLabTop" ref="labTopRef" style="height: 300px"></div>
+          <div v-if="hasLabTop" ref="labTopRef" class="chart-box" style="height: 300px"></div>
           <el-empty v-else description="近 30 天暂无预约数据" :image-size="60" />
         </div>
       </el-col>
-      <el-col :span="14">
+      <el-col :xs="24" :sm="24" :md="14">
         <div class="chart-card">
           <div class="chart-title">
             待审核预约
@@ -85,10 +107,17 @@
               type="primary"
               size="small"
               style="margin-left: 8px"
-              @click="$router.push('/manager/bookingadmin')"
-            >去审核页 ›</el-button>
+              @click="$router.push({ path: '/manager/bookingadmin', query: { status: '1' } })"
+            >查看全部 ›</el-button>
           </div>
-          <el-table :data="pendingList" size="small" style="width: 100%" :show-header="true">
+          <!-- 有数据：最近 5 条（后端已按创建时间倒序） -->
+          <el-table
+            v-if="pendingList.length"
+            :data="pendingList"
+            size="small"
+            style="width: 100%"
+            :show-header="true"
+          >
             <el-table-column prop="user_name" label="预约人" min-width="90" show-overflow-tooltip />
             <el-table-column prop="lab_name" label="实验室" min-width="120" show-overflow-tooltip />
             <el-table-column prop="book_date" label="日期" width="100" align="center" />
@@ -102,14 +131,22 @@
               </template>
             </el-table-column>
           </el-table>
-          <!-- 空态交给 el-table 自带的"暂无数据"，不再叠一个 el-empty -->
+          <!-- 空态：紧凑一行（不再用 el-table 自带的"暂无数据"——表格空态
+               撑开的高度留下一大片空白；也没有数据可审时不值得占版面） -->
+          <div v-else class="pending-empty">
+            <el-icon :size="16"><CircleCheck /></el-icon>
+            <span>暂无待审核预约</span>
+            <span class="pending-empty-tip">学生新提交的预约会出现在这里</span>
+          </div>
         </div>
       </el-col>
     </el-row>
 
-    <!-- AI 面板：全栈+AI 的差异化模块，数据来自 Python AI 服务写入的 ai_usage 表 -->
+    <!-- AI 运行概览：全栈+AI 的差异化模块，数据来自 Python AI 服务写入的 ai_usage 表
+         （⑳.5 起落库工具调用成败计数与响应耗时，Java /api/stats/ai 聚合）。
+          监控详情页暂缓（规划接入 Langfuse 后另开），本区域仅做运行概况展示 -->
     <div class="chart-card">
-      <div class="chart-title">AI 助手用量（近 7 天）</div>
+      <div class="chart-title">AI 运行概览（近 7 天）</div>
       <div class="ai-strip">
         <div v-for="item in aiCards" :key="item.label" class="ai-stat">
           <div class="ai-value">{{ item.value }}</div>
@@ -117,8 +154,8 @@
         </div>
       </div>
       <div class="ai-note">
-        数据来源：AI 服务每次会话结束写入 ai_usage 表；成本按 DeepSeek 非高峰价
-        （$0.22/$0.66 每 1M token）估算，仅统计真实登录用户会话
+        数据来源：AI 服务每次会话结束写入 ai_usage 表（仅统计真实登录用户会话）；
+        响应时间 = 会话从请求到流结束的平均耗时（含工具调用与 RAG 检索）
       </div>
     </div>
   </div>
@@ -126,13 +163,16 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Bell,
   Calendar,
+  CircleCheck,
   Cpu,
   Refresh,
   School,
+  Tools,
   User
 } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
@@ -145,11 +185,14 @@ import { getAdminBookings, approveBooking, rejectBooking } from '@/api/booking'
 // ECharts 按需注册（tree-shaking）：只用三种图 + 三件套，不打进整库
 echarts.use([LineChart, PieChart, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
+const router = useRouter()
+
 const loading = ref(false)
 const overview = ref(null)
 const aiStats = ref(null)
 const pendingList = ref([])
 const lastUpdated = ref('')
+const trendDays = ref(7)
 
 const trendRef = ref(null)
 const statusRef = ref(null)
@@ -165,25 +208,56 @@ const STATUS_MAP = {
   4: { text: '已过期', color: '#C0C4CC' }
 }
 
+/** 本机时区的今天（YYYY-MM-DD）——"今日新增预约"卡片跳转的筛选参数。
+ *  手动拼而不是 toISOString（那是 UTC，东八区早上 8 点前会差一天） */
+function todayStr() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** 五个 KPI 卡片：数字 + 跳转目标。route/query 与路由表一一对应，
+ *  今日/待审核带筛选参数，管理页 onMounted 读 query 自动筛选 */
 const kpiCards = computed(() => [
-  { label: '实验室总数', value: overview.value?.labs ?? '-', icon: School, bg: '#ecf5ff', color: '#409EFF' },
-  { label: '设备总数', value: overview.value?.equipment ?? '-', icon: Cpu, bg: '#f0f9eb', color: '#67C23A' },
-  { label: '用户总数', value: overview.value?.users ?? '-', icon: User, bg: '#fdf6ec', color: '#E6A23C' },
-  { label: '今日新增预约', value: overview.value?.today_bookings ?? '-', icon: Calendar, bg: '#f4f4f5', color: '#606266' },
-  { label: '待审核', value: overview.value?.pending_bookings ?? '-', icon: Bell, bg: '#fef0f0', color: '#F56C6C' }
+  { label: '实验室总数', value: overview.value?.labs ?? '-', icon: School, bg: '#ecf5ff', color: '#409EFF', route: '/manager/lab' },
+  { label: '设备总数', value: overview.value?.equipment ?? '-', icon: Cpu, bg: '#f0f9eb', color: '#67C23A', route: '/manager/equ' },
+  { label: '用户总数', value: overview.value?.users ?? '-', icon: User, bg: '#fdf6ec', color: '#E6A23C', route: '/manager/user' },
+  { label: '今日新增预约', value: overview.value?.today_bookings ?? '-', icon: Calendar, bg: '#f4f4f5', color: '#606266', route: '/manager/bookingadmin', query: { date: todayStr() } },
+  { label: '待审核', value: overview.value?.pending_bookings ?? '-', icon: Bell, bg: '#fef0f0', color: '#F56C6C', route: '/manager/bookingadmin', query: { status: '1' } },
+  // ㉕ 待处理报修 = 待受理（status 0）的报修单；跳报修管理页并自动筛选
+  { label: '待处理报修', value: overview.value?.pending_repairs ?? '-', icon: Tools, bg: '#fdf3ec', color: '#E67E22', route: '/manager/repairadmin', query: { status: '0' } }
 ])
 
+/** KPI 卡片跳转：query 为空的直接进管理页；带 query 的（今日/待审核）带筛选参数 */
+function goKpi(card) {
+  router.push({ path: card.route, query: card.query || {} })
+}
+
+/** 平均响应时间格式化：<1s 显示毫秒，1~10s 两位小数秒，>=10s 一位小数秒 */
+function fmtMs(ms) {
+  if (ms <= 0) return '—'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 10_000) return `${(ms / 1000).toFixed(2)} s`
+  return `${(ms / 1000).toFixed(1)} s`
+}
+
+/** AI 运行概览四指标（⑳.5）：全部来自真实聚合数据。
+ *  成功率 = tool_success/(tool_success+tool_fail)；一次工具都没调（0/0）时
+ *  展示 "—" 而不是 100%——0 除以 0 不能假装成满分 */
 const aiCards = computed(() => {
   const s = aiStats.value
   if (!s) return []
-  const cost = s.cost_yuan ?? 0
+  const success = s.tool_success ?? 0
+  const fail = s.tool_fail ?? 0
+  const totalTools = success + fail
   return [
-    { label: '会话数', value: s.sessions ?? 0 },
-    { label: 'Prompt tokens', value: (s.prompt_tokens ?? 0).toLocaleString() },
-    { label: 'Completion tokens', value: (s.completion_tokens ?? 0).toLocaleString() },
-    { label: '预估成本', value: `¥${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)}` },
-    { label: '平均工具轮数', value: (s.avg_rounds ?? 0).toFixed(1) },
-    { label: 'RAG 命中条数', value: s.rag_hits ?? 0 }
+    { label: '会话数', value: (s.sessions ?? 0).toLocaleString() },
+    { label: 'Token', value: ((s.prompt_tokens ?? 0) + (s.completion_tokens ?? 0)).toLocaleString() },
+    {
+      label: '工具调用成功率',
+      value: totalTools === 0 ? '—' : `${((success / totalTools) * 100).toFixed(1)}%`
+    },
+    { label: '平均响应时间', value: fmtMs(s.avg_response_ms ?? 0) }
   ]
 })
 
@@ -200,20 +274,36 @@ function renderChart(el, option) {
   chart.setOption(option)
 }
 
+/** ⑳.5 三张图的 tooltip 统一策略：confine 限制在容器内 + appendToBody
+ *  提升到 body 层（不再被图例/相邻卡片裁切或压住）。环形图的图例在底部，
+ *  hover 下半圆时提示框固定出现在光标上方（position: 'top'），
+ *  彻底避开"提示框盖住图例"的老问题 */
+function tooltipBase(extra = {}) {
+  return { confine: true, appendToBody: true, ...extra }
+}
+
 async function renderAll() {
   // nextTick 关键：labTop 的 div 在 v-if="hasLabTop" 后面，overview 赋值后
   // 立刻同步调 renderAll 时它还没插进 DOM、labTopRef 还是 null（图表静默
   // 跳过=永远不渲染）。等一拍 DOM 更新再拿 ref
   await nextTick()
   if (!overview.value) return
-  // 趋势：折线 + 淡蓝面积，x 轴只显示 MM-DD
+  // 趋势：折线 + 淡蓝面积。7 天逐日显示全部标签；30 天让 ECharts 自动抽稀
+  // （MM-DD 30 个全挤出来会糊成一团）
   renderChart(trendRef.value, {
-    tooltip: { trigger: 'axis' },
+    tooltip: tooltipBase({
+      trigger: 'axis',
+      formatter: (params) => {
+        const p = params[0]
+        return `${p.axisValue}<br/>预约量：${p.value} 单`
+      }
+    }),
     grid: { left: 40, right: 20, top: 30, bottom: 30 },
     xAxis: {
       type: 'category',
       data: overview.value.trend.map(p => p.date.slice(5)),
-      boundaryGap: false
+      boundaryGap: false,
+      axisLabel: { interval: trendDays.value === 30 ? 'auto' : 0 }
     },
     yAxis: { type: 'value', minInterval: 1 },
     series: [{
@@ -228,7 +318,7 @@ async function renderAll() {
   })
   // 状态分布：环形图，颜色与列表页 tag 一致
   renderChart(statusRef.value, {
-    tooltip: { trigger: 'item', formatter: '{b}: {c} 单（{d}%）' },
+    tooltip: tooltipBase({ trigger: 'item', position: 'top', formatter: '{b}: {c} 单（{d}%）' }),
     legend: { bottom: 0 },
     series: [{
       name: '预约状态',
@@ -246,7 +336,7 @@ async function renderAll() {
   // 热度 TOP5：横向柱状，y 轴倒序让第一名在最上面
   if (hasLabTop.value) {
     renderChart(labTopRef.value, {
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      tooltip: tooltipBase({ trigger: 'axis', axisPointer: { type: 'shadow' } }),
       grid: { left: 130, right: 40, top: 10, bottom: 30 },
       xAxis: { type: 'value', minInterval: 1 },
       yAxis: {
@@ -269,9 +359,9 @@ let lastFetchedAt = 0
 async function refreshAll() {
   loading.value = true
   try {
-    // 三个请求并发：看板总览 / AI 面板 / 待审核前 5 条（Promise.all 一起飞）
+    // 三个请求并发：看板总览（趋势窗口随 7/30 切换）/ AI 面板 / 待审核前 5 条
     const [ov, ai, pending] = await Promise.all([
-      getStatsOverview(),
+      getStatsOverview({ days: trendDays.value }),
       getAiStats(),
       getAdminBookings({ page: 1, page_size: 5, status: 1 })
     ])
@@ -352,8 +442,15 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.kpi-row {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
 .kpi-card {
   flex: 1;
+  min-width: 180px;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -361,6 +458,22 @@ onBeforeUnmount(() => {
   background-color: #fafafa;
   border: 1px solid #e4e7ed;
   border-radius: 8px;
+  box-sizing: border-box;
+}
+/* ⑳.5 可点击卡片：手型 + 0.2s 过渡上浮 3px + 阴影加深。
+   用 transform 而不是改 margin/top——只触发合成层，不引起重排 */
+.kpi-card--link {
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.kpi-card--link:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 6px 16px rgba(64, 158, 255, 0.14);
+  border-color: #c6e2ff;
+}
+.kpi-card--link:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
 }
 .kpi-icon {
   width: 48px;
@@ -396,11 +509,47 @@ onBeforeUnmount(() => {
   height: 100%;
   box-sizing: border-box;
 }
+.chart-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
 .chart-title {
   font-size: 15px;
   font-weight: bold;
   color: #303133;
   margin-bottom: 16px;
+}
+.chart-title-row .chart-title {
+  margin-bottom: 0;
+}
+/* 图表容器：min-width 0 防 flex 子项撑破卡片（窄屏下 el-col 收缩时
+   canvas 跟着 resize，容器自身不能被内容顶开） */
+.chart-box {
+  width: 100%;
+  min-width: 0;
+}
+/* 待审核空态：一行紧凑提示，替代 el-table 自带的"暂无数据"大块留白 */
+.pending-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 12px;
+  color: #909399;
+  font-size: 13px;
+  background-color: #fafafa;
+  border: 1px dashed #e4e7ed;
+  border-radius: 6px;
+}
+.pending-empty .el-icon {
+  color: #67c23a;
+}
+.pending-empty-tip {
+  margin-left: auto;
+  font-size: 12px;
+  color: #c0c4cc;
 }
 .ai-strip {
   display: flex;

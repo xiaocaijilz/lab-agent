@@ -47,9 +47,10 @@ export function cancelBooking(id) {
 }
 
 /** 管理员预约列表：GET /api/booking/admin/list（require_admin 接口，学生调 403）。
- *  传 {page, page_size, status?}——status 0~4（0已取消/1待审核/2已通过/
- *  3已拒绝/4已过期），不传/undefined = 全部（axios 不会把 undefined 拼进
- *  query）。每项比学生版多 user_name（预约人姓名，后端 join User 查出） */
+ *  传 {page, page_size, status?, date?}——status 0~4（0已取消/1待审核/2已通过/
+ *  3已拒绝/4已过期）；date 为 YYYY-MM-DD（按创建时间筛当天，看板"今日新增
+ *  预约"卡片跳转用，格式错误后端 400）。不传/undefined = 不筛（axios 不会把
+ *  undefined 拼进 query）。每项比学生版多 user_name（预约人姓名，后端 join User 查出） */
 export function getAdminBookings(params) {
   return request.get('/api/booking/admin/list', { params })
 }
