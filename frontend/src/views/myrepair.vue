@@ -45,32 +45,37 @@
         <el-option label="已完成" value="3" />
         <el-option label="已驳回" value="4" />
       </el-select>
-      <!-- ㉗·续 "知道了"按钮放标题行右上角（横幅只留提示文案），有未读才显示 -->
-      <el-button
-        v-if="unreadRepair > 0"
-        type="primary"
-        size="small"
-        style="margin-left: auto"
-        @click="ackRepair"
-      >
-        知道了
-      </el-button>
     </div>
 
-    <!-- ㉗·续 未读横幅：与 mybooking.vue 同款——进入本页不再自动清徽标，
-         横幅显式提示报修进展，点"知道了"才清除（clearUnread('repair_update')
-         只清报修类，不动"我的预约"徽标），横幅随 unreadRepair 归零自动消失 -->
-    <el-alert
+    <!-- ㉗·续 未读提醒卡片：与 mybooking.vue 同款——进入本页不再自动清徽标，
+         卡片显式提示报修进展（文案在上、按钮右下角，上下排列），点"知道了"
+         才清除（clearUnread('repair_update') 只清报修类，不动"我的预约"徽标），
+         卡片随 unreadRepair 归零自动消失 -->
+    <div
       v-if="unreadRepair > 0"
-      type="info"
-      show-icon
-      :closable="false"
-      style="margin-bottom: 16px"
+      class="unread-card"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-sizing: border-box;
+        padding: 14px 16px;
+        background-color: #ecf5ff;
+        border: 1px solid #d9ecff;
+        border-radius: 8px;
+        margin-bottom: 16px;
+      "
     >
-      <template #title>
+      <!-- 上行：图标 + 未读文案 -->
+      <div style="display: flex; align-items: center; gap: 8px; color: #606266; font-size: 14px">
+        <el-icon color="#409eff" :size="16"><Bell /></el-icon>
         <span>你有 {{ unreadRepair }} 条新的报修进展</span>
-      </template>
-    </el-alert>
+      </div>
+      <!-- 下行：按钮右下角 -->
+      <div style="display: flex; justify-content: flex-end">
+        <el-button type="primary" size="small" @click="ackRepair">知道了</el-button>
+      </div>
+    </div>
 
     <!-- 报修表格：v-loading 在请求期间盖转圈遮罩。
          只显示当前登录用户自己的报修单（后端按 token 过滤），
@@ -131,7 +136,7 @@
 
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { View } from '@element-plus/icons-vue'
+import { Bell, View } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { getMyRepairs } from '@/api/repair'
 import { useNotice } from '@/stores/notice'

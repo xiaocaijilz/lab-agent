@@ -443,7 +443,7 @@ export default async function run(page, ui) {
   // ㉗·续 徽标持久：进我的报修页不再自动清徽标——顶部横幅提示报修未读，
   // 点"知道了"才清（学生全程没确认过，已受理/已完成两条通知都还在未读）
   const repairBannerText = await page.evaluate(() => {
-    const a = [...document.querySelectorAll('.el-alert')].find((x) => x.innerText.includes('新的报修进展'))
+    const a = [...document.querySelectorAll('.unread-card')].find((x) => x.innerText.includes('新的报修进展'))
     return a ? a.innerText.replace(/\n/g, ' ') : ''
   })
   checks.我的报修顶部横幅提示未读 = repairBannerText.includes('条新的报修进展')
@@ -1099,7 +1099,7 @@ export default async function run(page, ui) {
     await page.goto('http://localhost:5173/manager/myrepair')
     await page.waitForFunction(() => document.querySelectorAll('.el-table__row').length > 0, { timeout: 15000 })
     const apBanner = await page.evaluate(() => {
-      const a = [...document.querySelectorAll('.el-alert')].find((x) => x.innerText.includes('新的报修进展'))
+      const a = [...document.querySelectorAll('.unread-card')].find((x) => x.innerText.includes('新的报修进展'))
       return a ? a.innerText.replace(/\n/g, ' ') : ''
     })
     checks.追加学生横幅提示未读 = apBanner.includes('条新的报修进展')

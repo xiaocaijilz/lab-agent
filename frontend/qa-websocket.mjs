@@ -209,7 +209,7 @@ export default async function run(page, ui) {
   await page.locator('.el-menu-item', { hasText: '我的预约' }).click()
   await page.waitForTimeout(800)
   const bannerText = await page.evaluate(() => {
-    const a = [...document.querySelectorAll('.el-alert')].find(x => x.innerText.includes('新的预约审核结果'))
+    const a = [...document.querySelectorAll('.unread-card')].find(x => x.innerText.includes('新的预约审核结果'))
     return a ? a.innerText.replace(/\n/g, ' ') : ''
   })
   checks.我的预约顶部横幅提示未读 = bannerText.includes('条新的预约审核结果')

@@ -30,33 +30,38 @@
         "
       ></span>
       <span style="font-size: 20px; font-weight: bold; color: #303133">我的预约</span>
-      <!-- ㉗·续 "知道了"按钮放标题行右上角（横幅只留提示文案），有未读才显示 -->
-      <el-button
-        v-if="unreadBooking > 0"
-        type="primary"
-        size="small"
-        style="margin-left: auto"
-        @click="ackBooking"
-      >
-        知道了
-      </el-button>
     </div>
 
-    <!-- ㉗·续 未读横幅：徽标持久化后进入本页不再自动清徽标（此前点进本页的
+    <!-- ㉗·续 未读提醒卡片：徽标持久化后进入本页不再自动清徽标（此前点进本页的
          动作会杀死菜单上的徽标，用户两轮反馈"徽标没修好"）。改为页面顶部
-         横幅显式提示，点"知道了"才清除（本地清零 + 落库标记已读），
-         横幅随 unreadBooking 归零自动消失 -->
-    <el-alert
+         提醒卡片显式确认——文案在上、按钮右下角（上下排列，语雀/Notion
+         通知卡同款，文案与按钮在同一卡片内不再分家），点"知道了"才清除
+         （本地清零 + 落库标记已读），卡片随 unreadBooking 归零自动消失 -->
+    <div
       v-if="unreadBooking > 0"
-      type="info"
-      show-icon
-      :closable="false"
-      style="margin-bottom: 16px"
+      class="unread-card"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-sizing: border-box;
+        padding: 14px 16px;
+        background-color: #ecf5ff;
+        border: 1px solid #d9ecff;
+        border-radius: 8px;
+        margin-bottom: 16px;
+      "
     >
-      <template #title>
+      <!-- 上行：图标 + 未读文案 -->
+      <div style="display: flex; align-items: center; gap: 8px; color: #606266; font-size: 14px">
+        <el-icon color="#409eff" :size="16"><Bell /></el-icon>
         <span>你有 {{ unreadBooking }} 条新的预约审核结果</span>
-      </template>
-    </el-alert>
+      </div>
+      <!-- 下行：按钮右下角 -->
+      <div style="display: flex; justify-content: flex-end">
+        <el-button type="primary" size="small" @click="ackBooking">知道了</el-button>
+      </div>
+    </div>
 
     <!-- 预约表格：v-loading 在请求期间盖转圈遮罩。
          只显示当前登录用户自己的预约（后端按 token 里的人过滤），
@@ -138,6 +143,7 @@
 
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { Bell } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cancelBooking, getMyBookings } from '@/api/booking'
 import { useNotice } from '@/stores/notice'

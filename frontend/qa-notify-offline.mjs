@@ -175,7 +175,7 @@ export default async function run(page, ui) {
   // ㉗·续 徽标持久：进页面不再自动清徽标（旧实现"进页即清"把菜单徽标杀死），
   // 顶部横幅显式提示未读条数，点"知道了"才清——横幅断言在前，清除断言在后
   const bannerText = await page.evaluate(() => {
-    const a = [...document.querySelectorAll('.el-alert')].find(x => x.innerText.includes('新的预约审核结果'))
+    const a = [...document.querySelectorAll('.unread-card')].find(x => x.innerText.includes('新的预约审核结果'))
     return a ? a.innerText.replace(/\n/g, ' ') : ''
   })
   checks.我的预约顶部横幅提示未读 = bannerText.includes('条新的预约审核结果')
