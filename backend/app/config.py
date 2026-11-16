@@ -64,6 +64,13 @@ LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 # 调大模型接口的超时（秒）：流式回答一个字一个字来，60 秒足够覆盖长回答
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 
+# LLM 瞬时错误重试：429（限流）/ 5xx（服务端故障）/ 开流前网络错误做指数退避
+# 重试（1s → 2s → 4s 封顶）。AI 侧对 DeepSeek 的所有调用都是无副作用操作
+# （读回答/起草），重试天然安全；流式回答一旦开始输出就不再重试（避免重复
+# 半截内容）。0 = 关闭重试（排查问题时用）
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
+LLM_RETRY_BASE_S = float(os.getenv("LLM_RETRY_BASE_S", "1.0"))
+
 # ========== RAG 知识库配置 ==========
 # 本地中文向量模型：DeepSeek 没有 embedding 接口，向量化用本地 bge 模型（CPU 即可）。
 # 首次使用会从 HuggingFace 下载（约 95MB），国内走 .env 里配的 HF_ENDPOINT 镜像

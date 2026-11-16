@@ -19,7 +19,7 @@
     {
       "name": "S1 book_date",
       "ok": true,
-      "detail": "got 2026-11-13 want 2026-11-13"
+      "detail": "got 2026-11-16 want 2026-11-16"
     },
     {
       "name": "S1 start_time",
@@ -44,7 +44,7 @@
     {
       "name": "S1 模拟确认创建成功",
       "ok": true,
-      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1956, 'lab_id': 8, 'lab_name': '计算机组成原理实验室', 'lab_location': '实验楼A 201', 'equipment_id': None, 'equipment_name': '', 'book_date': '2026-11-13', 'start_time': '15:00', 'end_time': '17:00', 'remark': None, 'status': 1, 'create_time': '2026-11-12T18:14:20'}}"
+      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 2139, 'lab_id': 8, 'lab_name': '计算机组成原理实验室', 'lab_location': '实验楼A 201', 'equipment_id': None, 'equipment_name': '', 'book_date': '2026-11-16', 'start_time': '15:00', 'end_time': '17:00', 'remark': None, 'status': 1, 'create_time': '2026-11-15T10:53:06'}}"
     },
     {
       "name": "S1 新预约待审核",
@@ -64,7 +64,7 @@
     {
       "name": "S2 回答含追问",
       "ok": true,
-      "detail": "answer=请告诉我以下信息，我好帮您生成预约草稿：\n\n1. **实验室**：想约哪一间？（如果不确定，可以告诉我用途或人数要求，我帮您查）\n2. **日期**：哪一天？（今天是 2026-11-12，可换算成具体日期告诉我）\n3. **时间段**：从"
+      "detail": "answer=你想预约哪个实验室呢？另外请告诉我日期和时间段（例如2026-11-1609:00-11:00）。或者我可以先列出系统中的实验室供你挑选。"
     },
     {
       "name": "S2 AI 未写库（预约数=0）",
@@ -73,165 +73,25 @@
     },
     {
       "name": "S3 调用了 draft_booking",
-      "ok": true,
-      "detail": "tools=['list_labs', 'list_equipment', 'draft_booking']"
+      "ok": false,
+      "detail": "tools=['list_labs', 'list_equipment']"
     },
     {
       "name": "S3 产出确认事件",
-      "ok": true,
-      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
-    },
-    {
-      "name": "S3 lab_id",
-      "ok": true,
-      "detail": "got 15 want 15"
-    },
-    {
-      "name": "S3 equipment_id",
-      "ok": true,
-      "detail": "got 17 want 17"
-    },
-    {
-      "name": "S3 book_date",
-      "ok": true,
-      "detail": "got 2026-11-13 want 2026-11-13"
-    },
-    {
-      "name": "S3 start_time",
-      "ok": true,
-      "detail": "got 09:00"
-    },
-    {
-      "name": "S3 end_time",
-      "ok": true,
-      "detail": "got 11:00"
+      "ok": false,
+      "detail": "answer=您好，刚才工具服务异常，我重新为您查询一下。逻辑分析仪"
     },
     {
       "name": "S3 确认前 AI 未写库（预约数=0）",
       "ok": true,
       "detail": ""
-    },
-    {
-      "name": "S3 模拟确认创建成功",
-      "ok": true,
-      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1957, 'lab_id': 15, 'lab_name': '数字电路实验室', 'lab_location': '实验楼C 102', 'equipment_id': 17, 'equipment_name': '逻辑分析仪', 'book_date': '2026-11-13', 'start_time': '09:00', 'end_time': '11:00', 'remark': None, 'status': 1, 'create_time': '2026-11-12T18:14:28'}}"
-    },
-    {
-      "name": "S3 新预约待审核",
-      "ok": true,
-      "detail": "status=1"
-    },
-    {
-      "name": "S3 清理取消成功",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S4 prebook 整间占用",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S4 未产出确认事件",
-      "ok": true,
-      "detail": "confirms=[]"
-    },
-    {
-      "name": "S4 回答含不可约标记",
-      "ok": true,
-      "detail": "answer=该时段不可预约，原因：该时段已被预约，请换一个时间段。\n\n你要预约的是计算机组成原理实验室（实验楼A 201，开放时间 08:00–21:00），明天 2026-11-13 的 19:00–20:00 整间实验室已被预约。需要我帮你查同一天的其他时段，或者换一天吗？实际能否预约以提交时的提示为准。"
-    },
-    {
-      "name": "S4 AI 未写库（预约数=0）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S4 清理占用成功",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S5 未产出确认事件（不重复起草）",
-      "ok": true,
-      "detail": "confirms=[]"
-    },
-    {
-      "name": "S5 回答汇报结果",
-      "ok": true,
-      "detail": "answer=预约已创建成功！\n\n- 预约编号：12345\n- 实验室：计算机组成原理实验室（实验楼A 201）\n- 日期：2026-11-13（星期五）\n- 时段：13:00 - 15:00\n- 状态：待审核\n\n管理员审核通过后即可按预约时间使用。待审核、已通过状态下如需变更，本人可以取消该预约再重新提交。"
-    },
-    {
-      "name": "S5 AI 未写库（预约数=0）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S6 调用了 draft_booking",
-      "ok": true,
-      "detail": "tools=['list_labs', 'draft_booking']"
-    },
-    {
-      "name": "S6 产出确认事件",
-      "ok": true,
-      "detail": "answer=好的，预约信息已为你准备好，请在弹出的确认框中核对后提交。"
-    },
-    {
-      "name": "S6 lab_id=容量最大",
-      "ok": true,
-      "detail": "got 12 want 12(软件工程实验室 50人)"
-    },
-    {
-      "name": "S6 草稿带容量字段",
-      "ok": true,
-      "detail": "got 50 want 50"
-    },
-    {
-      "name": "S6 book_date",
-      "ok": true,
-      "detail": "got 2026-11-13"
-    },
-    {
-      "name": "S6 start_time",
-      "ok": true,
-      "detail": "got 14:00"
-    },
-    {
-      "name": "S6 end_time",
-      "ok": true,
-      "detail": "got 15:00"
-    },
-    {
-      "name": "S6 整间无设备",
-      "ok": true,
-      "detail": "got None"
-    },
-    {
-      "name": "S6 确认前 AI 未写库（预约数=0）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "S6 模拟确认创建成功",
-      "ok": true,
-      "detail": "resp={'code': 200, 'message': '操作成功', 'data': {'id': 1959, 'lab_id': 12, 'lab_name': '软件工程实验室', 'lab_location': '信息楼 501', 'equipment_id': None, 'equipment_name': '', 'book_date': '2026-11-13', 'start_time': '14:00', 'end_time': '15:00', 'remark': None, 'status': 1, 'create_time': '2026-11-12T18:14:39'}}"
-    },
-    {
-      "name": "S6 新预约待审核",
-      "ok": true,
-      "detail": "status=1"
-    },
-    {
-      "name": "S6 清理取消成功",
-      "ok": true,
-      "detail": ""
     }
   ],
-  "pass": 45,
-  "fail": 0,
-  "pass_rate": 1.0,
+  "pass": 15,
+  "fail": 3,
+  "pass_rate": 0.8333333333333334,
   "gate": {
     "min_pass_rate": 0.9,
-    "passed": true
+    "passed": false
   }
 }

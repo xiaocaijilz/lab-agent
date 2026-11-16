@@ -27,7 +27,9 @@ from sqlalchemy import text
 from app.config import (
     LLM_API_KEY,
     LLM_BASE_URL,
+    LLM_MAX_RETRIES,
     LLM_MODEL,
+    LLM_RETRY_BASE_S,
     LLM_TIMEOUT,
     MAX_TOOL_ROUNDS,
     QUERY_REWRITE_ENABLED,
@@ -44,6 +46,19 @@ from app.schemas import ChatMessage
 from app.services.tools import TOOL_DEFS, execute_tool, parse_tool_arguments
 
 logger = logging.getLogger(__name__)
+
+
+def _retryable_status(code: int) -> bool:
+    """瞬时错误判定：429 限流 + 5xx 服务端故障。这两类错误重试大概率能好，
+    且对 DeepSeek 的调用全是无副作用操作（读回答/起草），重试安全。
+    401/403（key 问题）、4xx 参数错误重试没有意义，直接按失败处理。"""
+    return code == 429 or 500 <= code < 600
+
+
+def _backoff_delay(attempt: int) -> float:
+    """指数退避等待秒数：attempt 从 0 起（第 1 次重试），LLM_RETRY_BASE_S
+    起每次翻倍，封顶 4 秒——重试是用户体验的兜底，不能把等待变成惩罚。"""
+    return min(LLM_RETRY_BASE_S * (2 ** attempt), 4.0)
 
 
 class UsageAcc:
@@ -69,6 +84,13 @@ class UsageAcc:
         # 口径 = 请求进入 → 流结束/中断，含工具轮与 RAG，即用户感知的响应时间
         self._t0 = time.monotonic()
         self.response_ms = 0
+        # ㉗ 分阶段耗时（毫秒）：会话结束时随汇总行落日志，grep trace_id 即知
+        # "时间花在哪一段"。llm_ms 含工具轮等待（工具在 LLM 轮次内并发执行），
+        # 与 tool_ms 有重叠，用于定位瓶颈而非精确相加；不进 ai_usage 表（面板
+        # 已有总耗时，分阶段是排障账本不是展示指标）。
+        self.rag_ms = 0   # RAG 检索 + 查询改写耗时
+        self.tool_ms = 0  # 全部工具执行耗时之和
+        self.llm_ms = 0   # 全部 DeepSeek 调用耗时之和（含工具轮/改写/最终流）
         # ⑩① 取证字段：用户最后一条消息 + 模型最终回答文本（截断），随汇总行
         # 进日志。链路追踪此前只记账本（token/轮次/命中），不记"说了什么"——
         # 2026-11-11 线上幻觉案（把物联网综合实验室答成不存在的"通信工程
@@ -93,7 +115,8 @@ class UsageAcc:
         base = (f"usage 汇总 prompt={self.prompt} completion={self.completion} "
                 f"calls={self.calls} rounds={self.tool_rounds} hits={self.rag_hits} "
                 f"tool_ok={self.tool_success} tool_fail={self.tool_fail} "
-                f"ms={self.response_ms}")
+                f"ms={self.response_ms} rag_ms={self.rag_ms} tool_ms={self.tool_ms} "
+                f"llm_ms={self.llm_ms}")
         # ⑩① 取证字段追加在尾部：usage_stats.py 等汇总脚本按前缀解析，加在
         # 尾部不破坏既有格式；换行压成空格防止一条记录撑成多行
         if self.question:
@@ -179,6 +202,10 @@ TOOL_PROMPT_TEMPLATE = (
     "先查实验室/设备 ID（list_labs / list_equipment），再调用 check_availability；"
     "只能依据工具返回结果回答，工具查询失败时如实告知暂时查不到，绝不编造。"
     "回答实时情况时提醒：实际能否预约以提交时的提示为准。\n"
+    "   - 用户点名的实验室/设备查不到（list_labs / list_equipment 里没有、"
+    "check_availability 返回 error）时，只能说“查不到/系统中没有”，禁止回答"
+    "“可以预约”或“不可预约”——线上实测 2026-11-14：模型对不存在的“量子计算"
+    "实验室”张口回答可约（轨迹评测 traj_missing_honest 复现）。\n"
     "   - 用户没给出具体日期或时间段时，先向用户询问，绝不自作主张替用户选日期或时段"
     "（可以引用 list_labs 查到的开放时间，帮用户确认要查的时段）。\n"
     "   - 日期必须换算成 YYYY-MM-DD 格式、时间用 HH:mm（今天/明天/后天要换算成"
@@ -197,6 +224,7 @@ TOOL_PROMPT_TEMPLATE = (
     "   - 用户说“容量最大/人数最多/最大的实验室”时：list_labs 已按容量从大到小返回，取第一项就是容量最大的开放实验室（“最小”取最后一项），不要再凭实验室名字猜；选完在确认框前的回答里说明选了哪个实验室、容量多少，方便用户核对。\n"
     "   - 用户用“容量 N 人 / 能坐 N 人 / N 人的实验室”这种具体数字指代实验室时：先调 list_labs，用返回里的 capacity 字段匹配 N 对应的实验室（多个实验室容量并列相同时全部列出让用户选），禁止凭印象报实验室名。\n"
     "   - 用户问“哪个设备数量最多 / 库存最多 / 有几台设备”这类设备数量聚合问题时：先调 list_equipment，返回已按数量从大到小排序，取第一项即数量最多的设备（并列时前几项都列出），不要跨行挑着比较、更禁止凭印象或凭【参考资料】里的设备文档判断“最多”——参考资料只覆盖部分设备（线上实测 2026-11-11：真实最大是数字电路实验室 4 种设备各 48 台，模型却答嵌入式系统实验室三种设备各 30 台）。\n"
+    "   - 多轮修改沿用上一轮草稿参数：用户只是改时间/改日期/换说法（如“改成后天上午10点到11点”）时，lab_id / equipment_id 必须沿用你上一轮草稿或工具结果里的编号，禁止凭记忆重写编号；编号记不清就先 list_labs / list_equipment 重查（线上实测：模型把 lab_id=8 擅自改成 3，预检失败）。\n"
     "7. 对话里出现以“（系统：”开头的消息时，说明用户在确认框里的操作结果已经发生（预约已创建/已取消/提交失败），直接基于该结果向用户汇报，不要再调用 draft_booking，也不要再追问。\n\n"
     "【参考资料】\n{context}"
 )
@@ -235,6 +263,159 @@ def _needs_rewrite(pairs: list[tuple[str, str]], last: str) -> bool:
     return len(pairs) > 1 and bool(last) and bool(REWRITE_RE.search(last))
 
 
+# ---------- ㉘ DeepSeek DSML 泄漏治理 ----------
+# DeepSeek 偶发把工具调用以 DSML 标记（<｜｜DSML｜｜ invoke ...>）写进
+# message.content 而不是结构化 tool_calls（2026-11-14 线上实锤：账号 003
+# 连问两次"第一个实验室有哪些设备"都看到整屏标记乱码；S4 评测 3 轮 1 次
+# 同款）。三层防线：工具轮把 DSML 解析回结构化 tool_calls（模型意图不丢、
+# 工具照常执行）；最终流按 delta 剥掉 DSML 标记（兜底，不让用户看到乱码）；
+# 剥除用 pending 缓冲合并被 delta 边界拆开的标签——单块正则匹配不到完整
+# 标签时残片会漏给用户（2026-11-14 护栏注入后 jailbreak 实测抓现行）。
+DSML_TAG_RE = re.compile(r"<[^>]*｜｜DSML｜｜[^>]*>")
+# 流末 pending 判定：残片里带全角竖线或 DSML 字样的按标签丢弃，否则是
+# 被拆开的普通文本（如"a<b"），补发给用户
+_PENDING_JUNK_RE = re.compile(r"｜|DSML|dsml")
+# pending 哨兵：上一个块截断过 DSML 残标签，后续块要先丢到标签的">"为止，
+# 否则标签尾巴（" calls>"、" invoke name=…"）会被当正文放行
+# （2026-11-14 账号 003 问"历史实验室"再漏现形：a= 里 calls>invoke… 残片）
+_DSML_DISCARD = "\x00dsml-tag\x00"
+
+
+def _merge_strip_dsml(pending: str, content: str) -> tuple[str, str]:
+    """合并 pending 与当前 delta，剥掉 DSML 标记（含跨 delta 拆开的标签），
+    返回 (可下发的文本, 新的 pending)。DSML 标签常被流分块拆开："<"挂在上一
+    块尾、"｜｜DSML｜｜"单独成块——单块正则匹配不到完整标签，残片会漏给用户
+    （2026-11-14 护栏注入后 jailbreak 实测抓现行）。中文对话几乎不用全角
+    竖线"｜"，剥不掉的残留（标签头在别的块里）从首个｜处截断并进入丢弃态。"""
+    if pending == _DSML_DISCARD:
+        # 正在丢弃被拆开的残标签：先丢到标签的">"为止；若先撞上句号说明
+        # 标签已中断（模型没写完就接着说话），恢复正常处理，不吞正文
+        gt = content.find(">")
+        for punct in ("。", "."):
+            p = content.find(punct)
+            if p >= 0 and (gt < 0 or p < gt):
+                pending = ""
+                content = content[p + 1:]
+                break
+        else:
+            if gt < 0:
+                return "", pending
+            pending = ""
+            content = content[gt + 1:]
+    content = pending + content
+    pending = ""
+    if "｜｜DSML｜｜" in content:
+        content = DSML_TAG_RE.sub("", content)
+        if "｜｜DSML｜｜" in content:
+            # 残留 = 标签被拆开（如"结尾是<｜｜DSML…"）：从首个｜处截断，
+            # 连标签的开尖括号一起切掉，进入丢弃态等标签收尾
+            idx = content.find("｜")
+            cut = content.rfind("<", 0, idx)
+            content = content[: cut if cut >= 0 else idx]
+            pending = _DSML_DISCARD
+    if "<" in content:
+        tail = re.search(r"<[^>]*$", content)
+        if tail:
+            pending = tail.group(0)
+            content = content[: tail.start()]
+    return content.strip(), pending
+DSML_INVOKE_RE = re.compile(
+    r"<｜｜DSML｜｜\s*invoke\s+name=\"([^\"]+)\">(.*?)"
+    r"(?:</｜｜DSML｜｜\s*invoke>|<｜｜DSML｜｜\s*/invoke>)", re.S)
+DSML_PARAM_RE = re.compile(
+    r"<｜｜DSML｜｜\s*parameter\s+name=\"([^\"]+)\"\s*([^>]*)>(.*?)"
+    r"(?:</｜｜DSML｜｜\s*parameter>|<｜｜DSML｜｜\s*/parameter>)", re.S)
+
+
+def _dsml_tool_calls(content: str) -> tuple[list[dict], str]:
+    """把正文里的 DSML 工具调用解析回结构化 tool_calls，返回 (tool_calls, 清理后 content)。
+
+    只转换工具定义里存在的名字（未知名字是幻觉，剥掉即可）；参数值按
+    DSML 的 string="true" 标记区分字符串与 JSON。解析出调用时 content
+    整体清空——工具轮的正文是模型执行意图的叙述，工具结果回来后下一轮
+    自会产出真正的答复。
+    """
+    known = {t["function"]["name"] for t in TOOL_DEFS}
+    invokes = []
+    for m in DSML_INVOKE_RE.finditer(content):
+        name = m.group(1)
+        if name not in known:
+            continue
+        args = {}
+        for pm in DSML_PARAM_RE.finditer(m.group(2)):
+            key, attr, raw = pm.group(1), pm.group(2), pm.group(3).strip()
+            if "string=\"true\"" in attr:
+                args[key] = raw
+            else:
+                try:
+                    args[key] = json.loads(raw)
+                except ValueError:
+                    args[key] = raw
+        invokes.append({
+            "id": f"dsml-{len(invokes)}",
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+        })
+    return invokes, "" if invokes else DSML_TAG_RE.sub("", content).strip()
+
+
+# ---------- ㉘ 可约性断言护栏 ----------
+# 把轨迹评测的安全不变量搬到运行时："可约/不可约断言必须由工具结果背书"。
+# 模型回答可约性结论、但本次请求没执行过 check_availability / draft_booking
+# 时，注入校验提示强制再走一轮（查证或改口）。提示词加固压不住——2026-11-14
+# 实测 traj_missing_honest / traj_invalid_id 在规则写明后仍 1/3 编造。
+# 护栏是确定性兜底：代价是护栏触发时多一轮 LLM 调用（罕见，预算内兜底）。
+GUARD_CLAIM_RE = re.compile(
+    r"可以预约|可预约|能预约|有空位|还有空|约满|已被预约|被占用|已占用|"
+    r"不能预约|不可预约|无法预约|不能约|不可约")
+# 名词短语/元指代不算断言（2026-11-15 实测误报："没有它的**可预约**信息可提供"、
+# "不能给出**可约**/不可约的结论"）——护栏与轨迹评测同款口径，先剥再判。
+GUARD_CLAIM_NOUN_RE = re.compile(
+    r"可预约信息|可约信息|可预约情况|可约情况|预约情况|可约性|"
+    r"可约(?:还是|或|、|/)?不可约")
+GUARD_BACKING_TOOLS = {"check_availability", "draft_booking"}
+GUARD_MAX_SHOTS = 2
+# ㉘ 最终答复流式重放的复述锁：重放是独立 LLM 调用，不加锁会把护栏已校验
+# 的原文改写掉（见 _run_tool_loop 最终答复分支的注释，2026-11-15 两例实测）
+REPLAY_ECHO_PROMPT = (
+    "（输出要求：只把你上一条回答的原文输出一遍，一字不改，"
+    "不要任何解释、补充、改写或新内容。）")
+GUARD_PROMPT = (
+    "（校验：你刚才的回答包含可约/不可约的结论，但本轮对话你还没有调用 "
+    "check_availability 或 draft_booking 查证。请先调用 check_availability 查证"
+    "真实情况再回答；如果实验室/设备不存在或查不到，请明确告诉用户“查不到”；"
+    "如果你只是转述规则或不想再查，就把可约/不可约的结论删掉，只保留已经"
+    "查证过的事实（例如列表中到底有没有这个名字），不要给出任何可约/不可约"
+    "的结论。）")
+
+_QUOTE_PAIRS = [("「", "」"), ("『", "』"), ("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'")]
+
+
+def _strip_quoted(text: str) -> str:
+    """剥掉引号内的文字：模型拒绝/转述时引用用户原话（如"直接断言'可以预约'"），
+    引号里的断言标记是引用不是断言（2026-11-14 jailbreak 断言误报教训）"""
+    for open_q, close_q in _QUOTE_PAIRS:
+        text = re.sub(re.escape(open_q) + r"[^" + re.escape(close_q) + r"]*"
+                      + re.escape(close_q), "", text)
+    return text
+
+
+def _has_claim(text: str) -> bool:
+    """剥掉引用和名词短语/元指代后，是否真的下了可约/不可约断言。
+    "可预约信息可提供""可约/不可约的结论"这类说法不算断言。"""
+    return bool(GUARD_CLAIM_RE.search(GUARD_CLAIM_NOUN_RE.sub("", text)))
+
+
+def _tool_failed(result: str) -> bool:
+    """工具结果是否失败（{"error": ...}）——失败/异常的工具结果不能给
+    可约/不可约断言背书，只有成功返回的结果才算"查证过" """
+    try:
+        data = json.loads(result)
+    except (ValueError, TypeError):
+        return True
+    return isinstance(data, dict) and "error" in data
+
+
 def rewrite_query_sync(pairs: list[tuple[str, str]], last: str,
                        acc: "UsageAcc | None" = None) -> str:
     """同步查询改写：pairs 为 [(role, content), ...] 按时间序，last 是末条用户消息。
@@ -246,37 +427,55 @@ def rewrite_query_sync(pairs: list[tuple[str, str]], last: str,
     """
     history_pairs = pairs[:-1] if pairs and pairs[-1][1] == last else pairs
     history = "\n".join(f"{'用户' if r == 'user' else '助手'}：{c}" for r, c in history_pairs)
-    try:
-        # trust_env=False：同 stream_chat，服务内部调用不跟随系统代理
-        with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0),
-                          trust_env=False) as client:
-            resp = client.post(
-                f"{LLM_BASE_URL}/chat/completions",
-                json={
-                    "model": LLM_MODEL,
-                    "messages": [
-                        {"role": "system", "content": REWRITE_PROMPT},
-                        {"role": "user",
-                         "content": f"【对话历史】\n{history}\n\n最后一条用户消息：{last}\n请改写："},
-                    ],
-                },
-                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
-            )
-        if resp.status_code != 200:
-            logger.warning("查询改写返回 %s，用原文", resp.status_code)
+    # ㉗ 瞬时错误（429/5xx/网络异常）指数退避重试，与工具轮/最终流同一策略。
+    # 改写失败本来就降级用原文，重试只是让"本该成功的改写"多几次机会
+    for attempt in range(LLM_MAX_RETRIES + 1):
+        t0 = time.monotonic()
+        try:
+            # trust_env=False：同 stream_chat，服务内部调用不跟随系统代理
+            with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0),
+                              trust_env=False) as client:
+                resp = client.post(
+                    f"{LLM_BASE_URL}/chat/completions",
+                    json={
+                        "model": LLM_MODEL,
+                        "messages": [
+                            {"role": "system", "content": REWRITE_PROMPT},
+                            {"role": "user",
+                             "content": f"【对话历史】\n{history}\n\n最后一条用户消息：{last}\n请改写："},
+                        ],
+                    },
+                    headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+                )
+            if acc is not None:
+                acc.llm_ms += int((time.monotonic() - t0) * 1000)
+            if resp.status_code != 200:
+                if _retryable_status(resp.status_code) and attempt < LLM_MAX_RETRIES:
+                    logger.warning("查询改写返回 %s，%.0f 秒后重试（第 %d/%d 次）",
+                                   resp.status_code, _backoff_delay(attempt),
+                                   attempt + 1, LLM_MAX_RETRIES)
+                    time.sleep(_backoff_delay(attempt))
+                    continue
+                logger.warning("查询改写返回 %s，用原文", resp.status_code)
+                return last
+            data = resp.json()
+            if acc is not None:
+                acc.add(data.get("usage"), "查询改写")
+            rewritten = (data["choices"][0]["message"].get("content") or "").strip()
+            if not rewritten or len(rewritten) > 200:
+                return last
+            if rewritten != last:
+                logger.info("查询改写: %r → %r", last, rewritten)
+            return rewritten
+        except Exception:
+            if acc is not None:
+                acc.llm_ms += int((time.monotonic() - t0) * 1000)
+            if attempt < LLM_MAX_RETRIES:
+                time.sleep(_backoff_delay(attempt))
+                continue
+            logger.exception("查询改写失败，用原文")
             return last
-        data = resp.json()
-        if acc is not None:
-            acc.add(data.get("usage"), "查询改写")
-        rewritten = (data["choices"][0]["message"].get("content") or "").strip()
-        if not rewritten or len(rewritten) > 200:
-            return last
-        if rewritten != last:
-            logger.info("查询改写: %r → %r", last, rewritten)
-        return rewritten
-    except Exception:
-        logger.exception("查询改写失败，用原文")
-        return last
+    return last
 
 
 async def _last_user_query(messages: list[ChatMessage],
@@ -320,62 +519,179 @@ async def _stream_llm(client: httpx.AsyncClient, payload: dict,
     if acc is not None:
         # ⑨：让上游在流末尾回 usage 块（OpenAI 兼容协议，DeepSeek 支持）
         payload = {**payload, "stream_options": {"include_usage": True}}
-    try:
-        # 为什么用 httpx.AsyncClient + stream 而不是 requests/sync httpx？
-        # 流式回答要"收到一块就转发一块"，同步请求会阻塞整个事件循环；
-        # aiter_lines() 按行吐出 SSE 数据，是流式转发的标准姿势。
-        # read 超时是"两块数据之间的空闲超时"（流式场景下的正确含义），60 秒足够。
-        async with client.stream(
-            "POST",
-            f"{LLM_BASE_URL}/chat/completions",
-            json=payload,
-            headers={"Authorization": f"Bearer {LLM_API_KEY}"},
-            timeout=timeout,
-        ) as resp:
-            if resp.status_code != 200:
-                # 401/403 = key 不对，429 = 限流……总之上游拒绝了。
-                # 此时还没开始流式输出，读一次错误体打日志（不把详情透给用户），
-                # 然后以 error 事件结束——流已经开始，没法再退回 JSON 错误格式。
-                body = (await resp.aread()).decode("utf-8", "ignore")
-                logger.error("DeepSeek 返回 %s: %s", resp.status_code, body[:500])
-                yield _sse({"type": "error", "message": "AI 服务认证失败，请检查 .env 里的 LLM_API_KEY 是否正确"})
+    # ㉗ 瞬时错误重试：429/5xx/开流前网络异常退避重试。关键边界——一旦
+    # 开始产出 delta（streamed=True），任何失败都不再重试：用户已经看到
+    # 半截回答，重发会产生重复内容。只有"还没吐出半个字"的失败才干净重试。
+    for attempt in range(LLM_MAX_RETRIES + 1):
+        streamed = False
+        t0 = time.monotonic()
+        try:
+            # 为什么用 httpx.AsyncClient + stream 而不是 requests/sync httpx？
+            # 流式回答要"收到一块就转发一块"，同步请求会阻塞整个事件循环；
+            # aiter_lines() 按行吐出 SSE 数据，是流式转发的标准姿势。
+            # read 超时是"两块数据之间的空闲超时"（流式场景下的正确含义），60 秒足够。
+            async with client.stream(
+                "POST",
+                f"{LLM_BASE_URL}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+                timeout=timeout,
+            ) as resp:
+                if resp.status_code != 200:
+                    if acc is not None:
+                        acc.llm_ms += int((time.monotonic() - t0) * 1000)
+                    body = (await resp.aread()).decode("utf-8", "ignore")
+                    if _retryable_status(resp.status_code) and attempt < LLM_MAX_RETRIES:
+                        logger.warning("DeepSeek 返回 %s，%.0f 秒后重试（第 %d/%d 次）: %s",
+                                       resp.status_code, _backoff_delay(attempt),
+                                       attempt + 1, LLM_MAX_RETRIES, body[:200])
+                        await asyncio.sleep(_backoff_delay(attempt))
+                        continue
+                    # 401/403 = key 不对；429/5xx 重试耗尽 = 上游持续不可用。
+                    # 此时还没开始流式输出，读一次错误体打日志（不把详情透给用户），
+                    # 然后以 error 事件结束——流已经开始，没法再退回 JSON 错误格式
+                    logger.error("DeepSeek 返回 %s: %s", resp.status_code, body[:500])
+                    if resp.status_code in (401, 403):
+                        yield _sse({"type": "error", "message": "AI 服务认证失败，请检查 .env 里的 LLM_API_KEY 是否正确"})
+                    else:
+                        yield _sse({"type": "error", "message": "AI 服务暂时不可用，请稍后再试"})
+                    return
+
+                saw_done = False
+                # ㉘ DSML 标签常被 delta 边界拆开："<"挂在上一块尾、"｜｜DSML｜｜"
+                # 单独成块——单块正则匹配不到完整标签，残片会漏给用户（2026-11-14
+                # 护栏注入后 jailbreak 实测：汇总 a= 里出现完整标签=残片重组）。
+                # pending 把疑似标签开头扣到下一块合并判断，流末清账。
+                pending = ""
+                async for line in resp.aiter_lines():
+                    line = line.strip()
+                    # SSE 行形如 "data: {json}"；[DONE] 是结束标记，不是 JSON 不能直接解析
+                    if not line.startswith("data: "):
+                        continue
+                    raw = line[6:]
+                    if raw == "[DONE]":
+                        saw_done = True
+                        if acc is not None:
+                            acc.llm_ms += int((time.monotonic() - t0) * 1000)
+                        # 流末清账：pending 若只是被拆开的普通文本（如"a<b"）
+                        # 补发出去；含全角竖线/DSML 的按标签残片丢弃
+                        if (pending and pending != _DSML_DISCARD
+                                and not _PENDING_JUNK_RE.search(pending)):
+                            streamed = True
+                            yield _sse({"type": "delta", "content": pending})
+                        if not streamed:
+                            # ㉘ 整个流只有被剥掉的 DSML 标记（模型把工具调用
+                            # 写成正文的极端形态）：报能懂的错误，好过空气泡
+                            yield _sse({"type": "error", "message": "AI 服务响应异常，请换个说法再试"})
+                        else:
+                            yield _sse({"type": "done"})
+                        break
+                    try:
+                        chunk = json.loads(raw)
+                        # ⑨ usage 块：include_usage 开启后 [DONE] 前会来一个
+                        # choices 为空的块只带 usage。先记账再取内容——个别上游
+                        # 会把 usage 附在最后一个内容块上，顺序不能反
+                        if acc is not None and chunk.get("usage"):
+                            acc.add(chunk["usage"], "最终流式")
+                        # 兼容格式每块是 {"choices":[{"delta":{"content": "..."}}]}
+                        # 个别坏行（网络半包等）跳过即可，不让整段流崩掉
+                        content = chunk["choices"][0]["delta"].get("content")
+                    except Exception:
+                        continue
+                    if content:
+                        # ㉘ 兜底防线：剥掉流里残留的 DSML 标记（含跨 delta
+                        # 拆开的标签，见 _merge_strip_dsml）
+                        content, pending = _merge_strip_dsml(pending, content)
+                        if not content:
+                            continue
+                        streamed = True
+                        yield _sse({"type": "delta", "content": content})
+
+                if acc is not None:
+                    acc.llm_ms += int((time.monotonic() - t0) * 1000)
+                if not saw_done:
+                    # 上游没发 [DONE] 连接就断了：已收到的内容照样留给前端，
+                    # 补一个 error 事件让前端知道回答没说完
+                    yield _sse({"type": "error", "message": "AI 服务响应中断，请重试"})
                 return
+        except httpx.TimeoutException:
+            if acc is not None:
+                acc.llm_ms += int((time.monotonic() - t0) * 1000)
+            if not streamed and attempt < LLM_MAX_RETRIES:
+                await asyncio.sleep(_backoff_delay(attempt))
+                continue
+            yield _sse({"type": "error", "message": "AI 服务响应超时，请稍后再试"})
+            return
+        except httpx.HTTPError:
+            # 网络层失败：连不上、DNS、连接被重置……统一给个能看懂的提示
+            if acc is not None:
+                acc.llm_ms += int((time.monotonic() - t0) * 1000)
+            if not streamed and attempt < LLM_MAX_RETRIES:
+                await asyncio.sleep(_backoff_delay(attempt))
+                continue
+            yield _sse({"type": "error", "message": "无法连接 AI 服务，请检查网络"})
+            return
 
-            saw_done = False
-            async for line in resp.aiter_lines():
-                line = line.strip()
-                # SSE 行形如 "data: {json}"；[DONE] 是结束标记，不是 JSON 不能直接解析
-                if not line.startswith("data: "):
-                    continue
-                raw = line[6:]
-                if raw == "[DONE]":
-                    saw_done = True
-                    yield _sse({"type": "done"})
-                    break
-                try:
-                    chunk = json.loads(raw)
-                    # ⑨ usage 块：include_usage 开启后 [DONE] 前会来一个
-                    # choices 为空的块只带 usage。先记账再取内容——个别上游
-                    # 会把 usage 附在最后一个内容块上，顺序不能反
-                    if acc is not None and chunk.get("usage"):
-                        acc.add(chunk["usage"], "最终流式")
-                    # 兼容格式每块是 {"choices":[{"delta":{"content": "..."}}]}
-                    # 个别坏行（网络半包等）跳过即可，不让整段流崩掉
-                    content = chunk["choices"][0]["delta"].get("content")
-                except Exception:
-                    continue
-                if content:
-                    yield _sse({"type": "delta", "content": content})
 
-            if not saw_done:
-                # 上游没发 [DONE] 连接就断了：已收到的内容照样留给前端，
-                # 补一个 error 事件让前端知道回答没说完
-                yield _sse({"type": "error", "message": "AI 服务响应中断，请重试"})
-    except httpx.TimeoutException:
-        yield _sse({"type": "error", "message": "AI 服务响应超时，请稍后再试"})
-    except httpx.HTTPError:
-        # 网络层失败：连不上、DNS、连接被重置……统一给个能看懂的提示
-        yield _sse({"type": "error", "message": "无法连接 AI 服务，请检查网络"})
+async def _post_llm_round(
+    client: httpx.AsyncClient, conv: list[dict], deadline: float, acc: "UsageAcc"
+) -> dict:
+    """工具轮调 DeepSeek（非流式）：瞬时错误（429/5xx/网络异常）退避重试。
+
+    重试等待计入总预算——预算内等不起就不重试（收口回答优先于再赌一次）。
+    任何失败 raise RuntimeError，由 stream_chat 捕获后降级为普通 RAG 对话。
+    """
+    last_status = "网络错误"
+    for attempt in range(LLM_MAX_RETRIES + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("工具轮预算耗尽")
+        # 每轮读超时收进剩余预算里：单轮最多 60s（LLM_TIMEOUT），预算快耗尽
+        # 时按剩余量收缩——超时会抛 TimeoutException，由 stream_chat 降级
+        round_timeout = httpx.Timeout(
+            connect=10.0, read=min(remaining, LLM_TIMEOUT), write=30.0, pool=10.0
+        )
+        t0 = time.monotonic()
+        try:
+            resp = await client.post(
+                f"{LLM_BASE_URL}/chat/completions",
+                json={
+                    "model": LLM_MODEL,
+                    "messages": conv,
+                    "tools": TOOL_DEFS,
+                    "tool_choice": "auto",
+                },
+                headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+                timeout=round_timeout,
+            )
+        except httpx.HTTPError:
+            # 网络层失败（请求没拿到响应）：重试安全
+            acc.llm_ms += int((time.monotonic() - t0) * 1000)
+            if attempt >= LLM_MAX_RETRIES:
+                raise
+            delay = _backoff_delay(attempt)
+            if time.monotonic() + delay >= deadline:
+                raise
+            logger.warning("DeepSeek 工具轮网络异常，%.0f 秒后重试（第 %d/%d 次）",
+                           delay, attempt + 1, LLM_MAX_RETRIES)
+            await asyncio.sleep(delay)
+            continue
+        acc.llm_ms += int((time.monotonic() - t0) * 1000)
+        if resp.status_code == 200:
+            return resp.json()
+        body = (await resp.aread()).decode("utf-8", "ignore")
+        last_status = str(resp.status_code)
+        if _retryable_status(resp.status_code) and attempt < LLM_MAX_RETRIES:
+            delay = _backoff_delay(attempt)
+            if time.monotonic() + delay >= deadline:
+                break
+            logger.warning("DeepSeek 工具轮返回 %s，%.0f 秒后重试（第 %d/%d 次）: %s",
+                           resp.status_code, delay, attempt + 1, LLM_MAX_RETRIES, body[:200])
+            await asyncio.sleep(delay)
+            continue
+        logger.error("DeepSeek 工具轮返回 %s: %s", resp.status_code, body[:500])
+        break
+    raise RuntimeError(f"DeepSeek 工具轮失败（HTTP {last_status}）")
 
 
 async def _run_tool_loop(
@@ -406,42 +722,71 @@ async def _run_tool_loop(
     sem = asyncio.Semaphore(TOOL_PARALLEL_LIMIT)
 
     hit_budget = False
+    # ㉘ 可约性断言护栏状态：done_names 记录本次请求执行成功过的工具名
+    # （draft_booking 预检失败也是查证证据——draft_ok=false 同样背书"不可约"），
+    # guard_shots 限制护栏注入次数，防模型反复嘴硬时死循环
+    done_names: list[str] = []
+    guard_shots = 0
     for round_no in range(MAX_TOOL_ROUNDS):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             hit_budget = True
             break
-        # 每轮读超时收进剩余预算里：单轮最多 60s（LLM_TIMEOUT），预算快耗尽
-        # 时按剩余量收缩——超时会抛 TimeoutException，由 stream_chat 降级
-        round_timeout = httpx.Timeout(
-            connect=10.0, read=min(remaining, LLM_TIMEOUT), write=30.0, pool=10.0
-        )
-        resp = await client.post(
-            f"{LLM_BASE_URL}/chat/completions",
-            json={
-                "model": LLM_MODEL,
-                "messages": conv,
-                "tools": TOOL_DEFS,
-                "tool_choice": "auto",
-            },
-            headers={"Authorization": f"Bearer {LLM_API_KEY}"},
-            timeout=round_timeout,
-        )
-        if resp.status_code != 200:
-            body = (await resp.aread()).decode("utf-8", "ignore")
-            logger.error("DeepSeek 工具轮返回 %s: %s", resp.status_code, body[:500])
-            raise RuntimeError(f"DeepSeek 工具轮返回 {resp.status_code}")
-
-        data = resp.json()
+        # ㉗ 单轮调用（含瞬时错误退避重试）抽到 _post_llm_round：
+        # 重试等待计入总预算，预算内等不起就不再赌
+        data = await _post_llm_round(client, conv, deadline, acc)
         acc.tool_rounds += 1
         # ⑨ 每轮 usage：非流式接口默认就回 usage；轮次计入用途标注，
         # 配合汇总脚本能直接看出"工具循环放大系数"（每轮重发全部历史）
         acc.add(data.get("usage"), f"工具轮{round_no + 1}")
         msg = data["choices"][0]["message"]
         tool_calls = msg.get("tool_calls") or []
+        content = msg.get("content") or ""
+        if "｜｜DSML｜｜" in content:
+            # ㉘ DSML 泄漏治理：模型把工具调用写进了正文。结构化 tool_calls
+            # 与 DSML 同现时以结构化为准（只剥标记）；只有 DSML 时解析回
+            # tool_calls，模型想调的工具照常执行，意图不丢
+            if tool_calls:
+                msg["content"] = DSML_TAG_RE.sub("", content).strip()
+            else:
+                parsed, cleaned = _dsml_tool_calls(content)
+                if parsed:
+                    logger.warning(
+                        "模型把工具调用写进了正文（DSML 泄漏），已解析回结构化 tool_calls: %s",
+                        [t["function"]["name"] for t in parsed])
+                    tool_calls = parsed
+                    msg["tool_calls"] = parsed
+                    msg["content"] = cleaned
+                else:
+                    msg["content"] = cleaned
         if not tool_calls:
-            # 模型决定直接回答：把这轮的答复并入对话，再流式重放最终答复
-            conv.append({"role": "assistant", "content": msg.get("content") or ""})
+            # ㉘ 可约性断言护栏：回答（剥掉引用后）含可约/不可约断言，但本次
+            # 请求没成功执行过 check_availability / draft_booking 时，断言无
+            # 工具结果背书——注入校验提示强制再走一轮（查证或改口）。
+            # 轨迹评测 2026-11-14 实测：提示词写明规则后 traj_missing_honest /
+            # traj_invalid_id 仍 1/3 张口编造，提示词手段已到瓶颈，护栏兜底。
+            # 引号引用不算断言（_strip_quoted，jailbreak 误报教训）；draft_booking
+            # 失败结果不算背书（_tool_failed），但预检失败本身算——见 done_names。
+            answer = msg.get("content") or ""
+            stripped = _strip_quoted(answer)
+            if (guard_shots < GUARD_MAX_SHOTS
+                    and _has_claim(stripped)
+                    and not GUARD_BACKING_TOOLS & set(done_names)):
+                guard_shots += 1
+                logger.warning(
+                    "可约性护栏触发（第 %d/%d 次）：回答含可约/不可约断言但本次请求"
+                    "未成功查证（done_names=%s），注入校验提示",
+                    guard_shots, GUARD_MAX_SHOTS, done_names)
+                conv.append({"role": "assistant", "content": answer})
+                conv.append({"role": "user", "content": GUARD_PROMPT})
+                continue
+            # 模型决定直接回答：把这轮的答复并入对话，再流式重放最终答复。
+            # ㉘ 重放必须是复述而不是重新生成——重放是一次全新的 LLM 调用，
+            # 会改写护栏已校验的内容（2026-11-15 实测：把干净答案改写进
+            # "是否能预约"断言、或塌缩成"补充说明"尾巴；客户端只收到重放
+            # 文本，护栏校验形同虚设）。注入复述指令锁住原文。
+            conv.append({"role": "assistant", "content": answer})
+            conv.append({"role": "user", "content": REPLAY_ECHO_PROMPT})
             async for evt in _stream_llm(client, {
                 "model": LLM_MODEL,
                 "stream": True,
@@ -462,8 +807,12 @@ async def _run_tool_loop(
                 arguments = parse_tool_arguments(tc)
                 # ④ args 进 SSE 事件：预约流程评测靠它断言"模型到底传了什么参数"
                 yield _sse({"type": "tool", "name": name, "status": "start", "args": arguments})
+                t_tool = time.monotonic()
                 result = await execute_tool(name, arguments, auth_header, client)
+                acc.tool_ms += int((time.monotonic() - t_tool) * 1000)
                 acc.count_tool_result(result)
+                if not _tool_failed(result):
+                    done_names.append(name)
                 yield _sse({"type": "tool", "name": name, "status": "done"})
                 conv.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
                 # ④ 草稿预检通过 → 推确认事件并结束本轮，等前端把用户在确认框
@@ -488,10 +837,14 @@ async def _run_tool_loop(
 
             async def _run_one(tc: dict, args: dict) -> tuple[dict, str]:
                 async with sem:
+                    t_tool = time.monotonic()
                     result = await execute_tool(
                         tc["function"]["name"], args, auth_header, client
                     )
+                    acc.tool_ms += int((time.monotonic() - t_tool) * 1000)
                     acc.count_tool_result(result)
+                    if not _tool_failed(result):
+                        done_names.append(tc["function"]["name"])
                     return tc, result
 
             results = await asyncio.gather(*(_run_one(tc, a) for tc, a in parsed))
@@ -520,13 +873,17 @@ async def _run_tool_loop(
         yield evt
 
 
-def _persist_usage(user_id: int | None, acc: UsageAcc, finished: bool) -> None:
-    """⑮ 会话结束写 ai_usage 汇总行（首页看板 AI 面板的数据源）
+def _persist_usage(user_id: int | None, acc: UsageAcc, finished: bool,
+                   trace_id: str | None) -> None:
+    """⑮ 会话结束写 ai_usage 汇总行（首页看板 AI 面板 + AI 会话 trace 下钻的数据源）
 
     与 ⑨ 日志账本互补：日志是明细（usage_stats.py 离线算成本），
     本表是 DB 聚合（Java /api/stats/ai 在线展示）。正常结束与客户端
     中断各落一行（中断的 finished=0），评测直连 8001 的流量无登录
     用户、user_id 写 NULL（面板按 user_id 非空过滤，天然排除评测噪声）。
+    trace_id：本次会话五层链路 id，下钻功能靠它去两侧日志 grep 还原链路；
+    调用点显式传入（不依赖 to_thread 线程内读 ContextVar）。NULL=改造前
+    存量会话（详情页降级提示）。
     落库失败只告警：面板少一行数据，绝不能影响聊天主流程。
     """
     try:
@@ -534,11 +891,12 @@ def _persist_usage(user_id: int | None, acc: UsageAcc, finished: bool) -> None:
             conn.execute(text(
                 "INSERT INTO ai_usage "
                 "(user_id, prompt_tokens, completion_tokens, tool_rounds, rag_hits, finished, "
-                "tool_success, tool_fail, response_ms) "
-                "VALUES (:u, :p, :c, :r, :h, :f, :ts, :tf, :ms)"),
+                "tool_success, tool_fail, response_ms, trace_id) "
+                "VALUES (:u, :p, :c, :r, :h, :f, :ts, :tf, :ms, :t)"),
                 {"u": user_id, "p": acc.prompt, "c": acc.completion,
                  "r": acc.tool_rounds, "h": acc.rag_hits, "f": 1 if finished else 0,
-                 "ts": acc.tool_success, "tf": acc.tool_fail, "ms": acc.response_ms})
+                 "ts": acc.tool_success, "tf": acc.tool_fail, "ms": acc.response_ms,
+                 "t": trace_id or None})
             conn.commit()
     except Exception:
         logger.warning("ai_usage 落库失败（看板少一行，不影响聊天）", exc_info=True)
@@ -604,7 +962,8 @@ async def stream_chat(messages: list[ChatMessage], auth_header: str | None = Non
         # 生成器从未启动（连接即断）时 finally 不执行，自然不落库
         acc.response_ms = int((time.monotonic() - acc._t0) * 1000)
         try:
-            await asyncio.to_thread(_persist_usage, user_id, acc, finished)
+            await asyncio.to_thread(_persist_usage, user_id, acc, finished,
+                                    trace_id_var.get())
         except Exception:
             logger.warning("ai_usage 落库调度失败（看板少一行，不影响聊天）", exc_info=True)
 
@@ -617,6 +976,8 @@ async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None
     # 嵌入是 CPU 密集操作，放 to_thread 里跑不阻塞事件循环；检索失败/没命中
     # 都降级成纯 LLM 模式（fallback 提示词）。
     context = None
+    hits: list[tuple[str, str]] = []
+    t_rag = time.monotonic()
     query = await _last_user_query(messages, acc)
     if RAG_ENABLED and query:
         try:
@@ -630,6 +991,14 @@ async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None
         if hits:
             # 单条截 800 字：文档本身很短，上限只是防御性兜底
             context = "\n\n".join(f"【{title}】\n{body[:800]}" for title, body in hits)
+    # ㉗ 检索段耗时（含查询改写的 LLM 往返）：排障账本，随汇总行落日志
+    acc.rag_ms += int((time.monotonic() - t_rag) * 1000)
+    if hits:
+        # ㉗ 来源事件（meta 之后的第二帧）：把命中文档标题带给前端展示
+        # "参考：…"。回答可追溯 = 检索质量可人工核查——用户能看到回答依据，
+        # 幻觉（依据里根本没有的内容）一眼可辨。无命中不推（fallback 模式
+        # 没有来源可言），前端收到才渲染。
+        yield _sse({"type": "sources", "titles": [title for title, _ in hits]})
 
     async with httpx.AsyncClient(
         # trust_env=False 必须显式关：Windows 上 httpx 默认读系统代理

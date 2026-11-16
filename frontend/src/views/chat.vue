@@ -25,9 +25,21 @@
                用户行 row-reverse 倒序 → 头像被推到最右边（提问者头像在提问的右边）。
                用户绿色 UserFilled、助手蓝色 ChatDotRound，一眼分清谁在说话 -->
           <el-avatar :size="32" :icon="msg.role === 'user' ? UserFilled : ChatDotRound" class="msg-avatar" :class="msg.role" />
-          <!-- 气泡：用户整块靠右蓝底白字，助手靠左白底深字；
-               pre-line 保留换行（回答里常有多行）；错误消息加红色左边框提示 -->
-          <div class="bubble" :class="{ 'is-error': msg.error }">{{ msg.content }}<span v-if="msg.streaming" class="cursor">▍</span></div>
+          <!-- msg-main 包住气泡 + 来源行：来源必须贴在气泡下方而不是旁边，
+               所以包一列；宽度约束从气泡挪到这里，气泡自然占满这一列 -->
+          <div class="msg-main">
+            <!-- 气泡：用户整块靠右蓝底白字，助手靠左白底深字；
+                 pre-line 保留换行（回答里常有多行）；错误消息加红色左边框提示 -->
+            <div class="bubble" :class="{ 'is-error': msg.error }">{{ msg.content }}<span v-if="msg.streaming" class="cursor">▍</span></div>
+            <!-- ㉗ RAG 来源：sources 事件带下来的命中文档标题，让回答有依据可查。
+                 默认折叠成一行"参考来源 · N"，点击展开完整标题（不占版面） -->
+            <div v-if="msg.sources && msg.sources.length" class="msg-sources">
+              <button class="sources-toggle" @click="msg.sourcesOpen = !msg.sourcesOpen">
+                {{ msg.sourcesOpen ? '收起来源' : `参考来源 · ${msg.sources.length}` }}
+              </button>
+              <div v-if="msg.sourcesOpen" class="sources-list">{{ msg.sources.join(' · ') }}</div>
+            </div>
+          </div>
         </template>
       </div>
     </div>
@@ -178,6 +190,10 @@ async function runStream(history) {
     },
     // ④ 预约草稿：弹确认框（用户确认才真正提交，写库不经过模型）
     onConfirmBooking: (payload) => handleConfirmBooking(payload),
+    // ㉗ RAG 来源：挂到当前这条助手消息上，气泡下方渲染"参考：…"
+    onSources: (titles) => {
+      placeholder.sources = titles
+    },
     onDone: () => {
       placeholder.streaming = false
       streaming.value = false
@@ -370,10 +386,15 @@ function clearHistory() {
   background-color: #409eff;
 }
 
-/* 气泡：最大宽度 70%，文字换行保留；用户蓝底白字、助手白底深字。
+/* 气泡所在列：宽度约束（70%）在这里，气泡与来源行共享这一列 */
+.msg-main {
+  max-width: 70%;
+  display: flex;
+  flex-direction: column;
+}
+/* 气泡：文字换行保留；用户蓝底白字、助手白底深字。
    助手气泡用白底 + 细边框：背景已经不是纯白，纯灰底会发闷，白底带点阴影更透气 */
 .bubble {
-  max-width: 70%;
   padding: 10px 14px;
   border-radius: 8px;
   font-size: 14px;
@@ -427,6 +448,33 @@ function clearHistory() {
   font-size: 12px;
   color: #909399;
   padding: 0 4px 8px;
+}
+
+/* ㉗ RAG 来源行：气泡下方的灰色小字，回答依据可查；默认折叠一行，点击展开 */
+.msg-sources {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 4px;
+  padding: 0 2px;
+  word-break: break-word;
+}
+
+.sources-toggle {
+  border: none;
+  background: none;
+  color: #909399;
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+  line-height: 1.6;
+}
+
+.sources-toggle:hover {
+  color: #409eff;
+}
+
+.sources-list {
+  margin-top: 2px;
 }
 
 /* ④ 系统记录（确认框操作结果）：整行居中灰色小字，明显区别于对话气泡 */

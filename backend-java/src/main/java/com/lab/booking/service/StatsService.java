@@ -39,6 +39,13 @@ public class StatsService {
 
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
+    /** 单会话 token 成本换算（美元）。public static：AiMonitorService 的会话列表
+     *  成本列共用同一定价，保证看板聚合与逐行明细口径一致。 */
+    public static double costUsd(long promptTokens, long completionTokens) {
+        return promptTokens / 1_000_000.0 * PRICE_PROMPT_PER_1M
+                + completionTokens / 1_000_000.0 * PRICE_COMPLETION_PER_1M;
+    }
+
     private final StatsMapper statsMapper;
     private final BookingService bookingService;
 
@@ -97,8 +104,7 @@ public class StatsService {
         long toolSuccess = longVal(row, "tool_success");
         long toolFail = longVal(row, "tool_fail");
         double avgResponseMs = doubleVal(row, "avg_response_ms");
-        double costYuan = prompt / 1_000_000.0 * PRICE_PROMPT_PER_1M
-                + completion / 1_000_000.0 * PRICE_COMPLETION_PER_1M;
+        double costYuan = costUsd(prompt, completion);
         return Result.success(new AiStatsOut(AI_WINDOW_DAYS, sessions, prompt, completion,
                 costYuan, avgRounds, ragHits, toolSuccess, toolFail, avgResponseMs));
     }

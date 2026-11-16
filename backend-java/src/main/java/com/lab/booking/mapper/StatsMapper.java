@@ -1,5 +1,8 @@
 package com.lab.booking.mapper;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lab.booking.dto.response.AiSessionOut;
 import com.lab.booking.dto.response.LabTopOut;
 import com.lab.booking.dto.response.StatusPointOut;
 import com.lab.booking.dto.response.TrendPointOut;
@@ -75,4 +78,26 @@ public interface StatsMapper {
             + "IFNULL(AVG(response_ms), 0) AS avg_response_ms "
             + "FROM ai_usage WHERE user_id IS NOT NULL AND create_time >= NOW() - INTERVAL 7 DAY")
     Map<String, Object> aiUsage7d();
+
+    /** AI 会话明细分页（trace 下钻列表）：口径与 aiUsage7d 一致（user_id 非空 +
+     *  近 7 天，故 total 恒等于 /ai 的 sessions），id 倒序=最新会话在前。
+     *  IPage 分页由 PaginationInnerInterceptor 自动拼 LIMIT（本仓库首个注解分页用例）。
+     *  u.name/u.account 显式取别名 user_name/user_account 映射 DTO 的 userName/userAccount
+     *  （map-underscore-to-camel-case 不会把 u.name 映射成 userName）。 */
+    @Select("SELECT a.id, a.user_id, u.name AS user_name, u.account AS user_account, "
+            + "a.prompt_tokens, a.completion_tokens, a.tool_rounds, a.rag_hits, a.finished, "
+            + "a.tool_success, a.tool_fail, a.response_ms, a.trace_id, a.create_time "
+            + "FROM ai_usage a LEFT JOIN `user` u ON a.user_id = u.id "
+            + "WHERE a.user_id IS NOT NULL AND a.create_time >= NOW() - INTERVAL 7 DAY "
+            + "ORDER BY a.id DESC")
+    IPage<AiSessionOut> aiSessions(Page<AiSessionOut> page);
+
+    /** 单会话查询（trace 详情）：不限 7 天不限 user_id——列表页点进去的会话
+     *  永远可查（历史会话/评测行也能下钻，只要 id 在）。 */
+    @Select("SELECT a.id, a.user_id, u.name AS user_name, u.account AS user_account, "
+            + "a.prompt_tokens, a.completion_tokens, a.tool_rounds, a.rag_hits, a.finished, "
+            + "a.tool_success, a.tool_fail, a.response_ms, a.trace_id, a.create_time "
+            + "FROM ai_usage a LEFT JOIN `user` u ON a.user_id = u.id "
+            + "WHERE a.id = #{id}")
+    AiSessionOut findAiSessionById(@Param("id") Long id);
 }

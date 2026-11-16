@@ -290,6 +290,25 @@ async def execute_tool(
         missing = [k for k in ("lab_id", "date", "start_time", "end_time") if k not in arguments]
         if missing:
             return json.dumps({"error": f"缺少参数：{', '.join(missing)}"}, ensure_ascii=False)
+        # ㉘ lab_id 校验：模型多轮修改时会凭记忆换编号（2026-11-15 实测 S8
+        # 二轮把 lab_id=8 幻觉成 3 → availability 404 → 预检静默失败）。
+        # 起草前先查实验室列表核对编号，不存在就返回明确 error，让模型走
+        # list_labs 自愈；查列表失败不阻塞起草（校验是防御，不是新依赖）。
+        _labs: list[dict] = []
+        try:
+            labs_raw = await _get_json(
+                client, "/api/lab/student", auth_header, {"page": 1, "page_size": 100}
+            )
+            _labs = (json.loads(labs_raw) or {}).get("items", []) or []
+            if _labs and not any(
+                    str(_lab.get("id")) == str(arguments["lab_id"]) for _lab in _labs):
+                return json.dumps(
+                    {"error": f"lab_id={arguments['lab_id']} 在系统中不存在，"
+                              f"请先调用 list_labs 查证正确的实验室编号"},
+                    ensure_ascii=False,
+                )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            _labs = []
         params = {
             "lab_id": arguments["lab_id"],
             "date": arguments["date"],
@@ -339,20 +358,13 @@ async def execute_tool(
         payload["lab_name"] = precheck.get("lab_name")
         if precheck.get("equipment_name"):
             payload["equipment_name"] = precheck["equipment_name"]
-        # 展示字段：容纳人数——availability 不返回 capacity，这里补查一次
-        # 实验室列表。用户说"容量最大"时确认框必须直接显示人数供核对
-        # （线上实测：模型选了 24 人的实验室用户没察觉，确认框只显示名称
-        # 不足以核对"容量最大"这个诉求）。查询失败不阻塞起草。
-        try:
-            labs_raw = await _get_json(
-                client, "/api/lab/student", auth_header, {"page": 1, "page_size": 100}
-            )
-            for _lab in (json.loads(labs_raw) or {}).get("items", []):
-                if _lab.get("id") == arguments["lab_id"] and _lab.get("capacity") is not None:
-                    payload["lab_capacity"] = _lab["capacity"]
-                    break
-        except (ValueError, TypeError, KeyError, AttributeError):
-            pass
+        # 展示字段：容纳人数——availability 不返回 capacity。实验室列表在
+        # 上面 lab_id 校验时已查过一次，直接复用（查询失败时 _labs 为空、
+        # 只是确认框不显示人数，不阻塞起草）。
+        for _lab in _labs:
+            if str(_lab.get("id")) == str(arguments["lab_id"]) and _lab.get("capacity") is not None:
+                payload["lab_capacity"] = _lab["capacity"]
+                break
         payload["precheck"] = {
             "available": True,
             "reason": precheck.get("reason"),

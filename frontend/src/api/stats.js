@@ -26,3 +26,20 @@ export function getStatsOverview(params = {}) {
 export function getAiStats() {
   return request.get('/api/stats/ai')
 }
+
+/** AI 会话明细分页：GET /api/stats/ai/sessions（trace 下钻列表）。
+ *  params = { page, page_size }；口径与 /ai 聚合一致（user_id 非空 + 近 7 天，
+ *  id 倒序）。返回 data：{total, items:[{id, user_name, user_account,
+ *  prompt_tokens, completion_tokens, tool_rounds, rag_hits, finished,
+ *  tool_success, tool_fail, response_ms, trace_id, create_time, cost_usd}]} */
+export function getAiSessions(params = {}) {
+  return request.get('/api/stats/ai/sessions', { params })
+}
+
+/** AI 会话 trace 详情：GET /api/stats/ai/sessions/{id}/trace。
+ *  返回 data：{session, metrics, logs:[{time, source, layer, text, raw}],
+ *  degraded_reason}。降级三态：no_trace_id（改造前存量会话）/
+ *  log_not_found（重启截断/文件缺失）/null（正常）；metrics 未解析到账本行时为 null */
+export function getAiTrace(id) {
+  return request.get(`/api/stats/ai/sessions/${id}/trace`)
+}

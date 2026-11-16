@@ -5,7 +5,7 @@
        ⑳.5 优化：五个 KPI 卡片可点击跳转（hover 上浮+阴影）；趋势图 7/30 天切换；
        Tooltip 全图 confine+appendToBody（提示框与图例不重叠）；待审核空态紧凑化；
        AI 面板改为独立的"AI 运行概览"（会话数/Token/工具调用成功率/平均响应时间）。
-       AI 监控详情页暂缓（规划接入 Langfuse 后另开） -->
+       AI 概览卡可点击 → AiMonitorDrawer 会话明细 + 五层 trace 下钻（2026-11-15） -->
   <div
     v-loading="loading"
     style="
@@ -144,9 +144,19 @@
 
     <!-- AI 运行概览：全栈+AI 的差异化模块，数据来自 Python AI 服务写入的 ai_usage 表
          （⑳.5 起落库工具调用成败计数与响应耗时，Java /api/stats/ai 聚合）。
-          监控详情页暂缓（规划接入 Langfuse 后另开），本区域仅做运行概况展示 -->
-    <div class="chart-card">
-      <div class="chart-title">AI 运行概览（近 7 天）</div>
+          卡片可点击 → 打开 AiMonitorDrawer（会话明细 + 五层 trace 下钻，
+          2026-11-15 落地，轻量可观测性，不引 Langfuse） -->
+    <div
+      class="chart-card chart-card--link ai-monitor-card"
+      role="button"
+      tabindex="0"
+      @click="aiDrawerVisible = true"
+      @keydown.enter="aiDrawerVisible = true"
+    >
+      <div class="chart-title-row">
+        <div class="chart-title">AI 运行概览（近 7 天）</div>
+        <span class="ai-monitor-hint">点击查看会话明细 ›</span>
+      </div>
       <div class="ai-strip">
         <div v-for="item in aiCards" :key="item.label" class="ai-stat">
           <div class="ai-value">{{ item.value }}</div>
@@ -158,6 +168,9 @@
         响应时间 = 会话从请求到流结束的平均耗时（含工具调用与 RAG 检索）
       </div>
     </div>
+
+    <!-- AI 会话明细抽屉（trace 下钻）：概览卡点击打开，统计条与卡片同源同口径 -->
+    <AiMonitorDrawer v-model="aiDrawerVisible" :ai-stats="aiStats" />
   </div>
 </template>
 
@@ -181,6 +194,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers'
 import { getStatsOverview, getAiStats } from '@/api/stats'
 import { getAdminBookings, approveBooking, rejectBooking } from '@/api/booking'
+import AiMonitorDrawer from '@/components/AiMonitorDrawer.vue'
 
 // ECharts 按需注册（tree-shaking）：只用三种图 + 三件套，不打进整库
 echarts.use([LineChart, PieChart, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
@@ -193,6 +207,8 @@ const aiStats = ref(null)
 const pendingList = ref([])
 const lastUpdated = ref('')
 const trendDays = ref(7)
+/** AI 会话明细抽屉开关（AiMonitorDrawer，AI 概览卡点击打开） */
+const aiDrawerVisible = ref(false)
 
 const trendRef = ref(null)
 const statusRef = ref(null)
@@ -508,6 +524,26 @@ onBeforeUnmount(() => {
   background-color: #fff;
   height: 100%;
   box-sizing: border-box;
+}
+/* AI 概览卡可点（trace 下钻入口）：hover 效果与 .kpi-card--link 同款
+   （transform 只触发合成层，不引起重排） */
+.chart-card--link {
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.chart-card--link:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 6px 16px rgba(64, 158, 255, 0.14);
+  border-color: #c6e2ff;
+}
+.chart-card--link:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+}
+.ai-monitor-hint {
+  font-size: 12px;
+  color: #a8abb2;
+  flex-shrink: 0;
 }
 .chart-title-row {
   display: flex;

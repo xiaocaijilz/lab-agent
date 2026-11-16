@@ -11,7 +11,7 @@
  *   2. 401 时清登录态、踢回登录页（token 过期时点发送会走到这里）
  *
  * 两条响应路径靠响应头 content-type 区分（与后端 api/chat.py 约定）：
- *   text/event-stream → 流式事件：{type: "meta"|"delta"|"tool"|"confirm_booking"|"done"|"error", ...}
+ *   text/event-stream → 流式事件：{type: "meta"|"sources"|"delta"|"tool"|"confirm_booking"|"done"|"error", ...}
  *   其他（JSON）       → 开流之前就失败了（503 未配 key / 401 / 422），
  *                        按全站统一格式 {code, message, data} 取 message 提示
  *
@@ -37,8 +37,11 @@ import router from '@/router'
  *   createBooking 真正提交
  * @param {() => void} handlers.onDone   回答正常结束
  * @param {(message: string) => void} handlers.onError 失败提示（开流前 JSON 错误 / 流中途 error 事件都走这里）
+ * @param {(titles: string[]) => void} handlers.onSources
+ *   ㉗ RAG 来源：检索命中时后端在流首推 sources 事件（meta 之后），
+ *   titles = 命中文档标题列表，页面在回答气泡下方渲染"参考：…"
  */
-export async function streamChat(messages, { signal, onDelta, onTool, onConfirmBooking, onDone, onError }) {
+export async function streamChat(messages, { signal, onDelta, onTool, onConfirmBooking, onDone, onError, onSources }) {
   let res
   try {
     res = await fetch('/api/chat', {
@@ -106,6 +109,7 @@ export async function streamChat(messages, { signal, onDelta, onTool, onConfirmB
           continue // 坏行跳过
         }
         if (evt.type === 'meta') traceId = evt.trace_id || ''
+        else if (evt.type === 'sources') onSources?.(evt.titles || [])
         else if (evt.type === 'delta') onDelta(evt.content)
         else if (evt.type === 'tool') onTool?.(evt)
         else if (evt.type === 'confirm_booking') onConfirmBooking?.(evt.payload)
