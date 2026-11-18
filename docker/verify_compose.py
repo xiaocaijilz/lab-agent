@@ -39,7 +39,10 @@ def login(client: httpx.Client, account: str, pw: str) -> str:
 
 
 def main() -> None:
-    client = httpx.Client(timeout=30)
+    # Origin 头模拟浏览器：httpx/curl 不带 Origin，浏览器必带——Java CORS 白名单
+    # 的坑只有带 Origin 才测得出来（2026-11-18 实测：不带 Origin 8/8 全绿，
+    # 浏览器登录照样 403）
+    client = httpx.Client(timeout=30, headers={"Origin": "http://localhost:8080"})
 
     # 0. 等 nginx 起来（java 健康检查通过后 web 才启动）
     print("等待 nginx 入口就绪（最多 180s）…")

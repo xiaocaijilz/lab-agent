@@ -5,6 +5,10 @@
 services:
   mysql:
     image: mysql:8.0
+    # 13306 映射给宿主机图形化工具连（本机已有 MySQL 占 3306，避开冲突）；
+    # 仅本机访问——公网部署时删掉这行，数据库不对外
+    ports:
+      - "13306:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: lab_booking
@@ -36,6 +40,8 @@ services:
       SPRING_DATA_REDIS_PASSWORD: ""
       APP_UPLOAD_DIR: /data/uploads
       APP_STATIC_DIR: /data/static
+      # CORS 白名单（默认已含本地 5173/8080；公网部署改成 http://公网IP 或域名）
+      APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080}
       APP_AI_BASE_URL: http://ai:8001
       # trace 下钻（㉙）在容器里继续可用：两容器把日志 tee 到共享卷 /logs
       APP_AI_PYTHON_LOG: /logs/ai-8001.log

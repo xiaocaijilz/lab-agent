@@ -31,6 +31,9 @@ public class WebConfig implements WebMvcConfigurer {
     @Value("${app.static-dir}")
     private String staticDir;
 
+    @Value("${app.cors-origins:http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080}")
+    private String corsOrigins;
+
     public WebConfig(AuthInterceptor authInterceptor, RateLimitInterceptor rateLimitInterceptor) {
         this.authInterceptor = authInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
@@ -53,8 +56,12 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
+        // 白名单环境变量化：本地开发 5173 + Docker nginx 入口 8080；公网部署时
+        // 用 APP_CORS_ORIGINS 注入真实来源（逗号分隔）。2026-11-18 实测踩坑：
+        // Docker 前端登录 403——浏览器带 Origin 头而 curl/httpx 不带，Java CORS
+        // 过滤器把 8080 拒了（"Invalid CORS request"），验证脚本恰好测不出来
         registry.addMapping("/**")
-                .allowedOrigins("http://localhost:5173", "http://127.0.0.1:5173")
+                .allowedOrigins(corsOrigins.split(","))
                 .allowedMethods("*")
                 .allowedHeaders("*")
                 .allowCredentials(true);

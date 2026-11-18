@@ -118,6 +118,22 @@ cd ../frontend && npm install && npm run dev
 | 学生 | `stu1018` | `Vtest123456` |
 | 管理员 | `admin_test_1020` | `Vtest123456` |
 
+### 日常开发工作流（改代码/改数据怎么办）
+
+| 改了什么 | 操作 | 说明 |
+| --- | --- | --- |
+| Java 后端代码 | `cd backend-java && mvn package`（跑 JUnit）→ `docker compose up -d --build java` | 宿主机打包（含 114 单测），镜像 COPY jar |
+| Python AI 代码 | `docker compose up -d --build ai` | wheels 层有缓存，重建约 1 分钟 |
+| 前端代码 | `cd frontend && npm run build` → `docker compose up -d --build web` | 宿主机构建 dist（容器内 npm 不可靠，实测踩坑） |
+| compose / 环境变量 | `docker compose up -d` | 重新应用配置 |
+| 表结构 / 种子 | 改 `backend/sql/` 或重跑 `docker/assemble_mysql_init.py` → `docker compose down -v && docker compose up -d` | `-v` 清数据卷重新初始化 |
+| 数据 | Navicat/DBeaver 连 `127.0.0.1:13306`（root/123456）或 `docker exec -it lab--agent-mysql-1 mysql -uroot -p` | docker 库与本机 3306 开发库是两套数据 |
+
+**调试期建议**：高频改代码用本地三件套（vite 热重载 + 8000/8001，见快速开始），
+改完验证过再进 Docker（Docker 是"发布形态"）。改完代码先跑对应回归：
+Java→`mvn test`；AI 提示词/链路→`scripts/eval_booking_flow.py` /
+`eval_trajectory.py`；前端→`node .../browser.mjs ... --script ./qa-*.mjs`。
+
 ### 运维要点（全部实测踩过的坑）
 
 - **日志 `>>` 追加**：`>` 每次重启截断，会清空 AI 会话 trace 下钻依赖的
