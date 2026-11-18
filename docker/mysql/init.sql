@@ -7,6 +7,11 @@
 -- docker-entrypoint-initdb.d 只在数据目录为空时执行。
 -- ============================================================
 
+-- 关键：入口脚本用 mysql 客户端导入，客户端默认字符集可能是 latin1——
+-- 本文件全是中文，不先 SET NAMES 会整库乱码（2026-11-18 实测：
+-- 实验室名/设备名/学生名全部 mojibake，重灌数据才修好）
+SET NAMES utf8mb4;
+
 -- ---------- 1. 基础表（活库 DDL 快照） ----------
 CREATE TABLE `user` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
@@ -327,5 +332,5 @@ INSERT INTO equipment (lab_id, name, spec, quantity, description, img, status, c
 
 -- ---------- 演示账号（bcrypt $2a$，与 Java BCryptPasswordEncoder 兼容） ----------
 INSERT INTO `user` (create_time, update_time, account, password, name, role, email, phone, avatar, status) VALUES
-(NOW(), NOW(), 'stu1018', '$2a$10$dJoD/SInbwvUYidtNNyjyeOg/4RdNui6d8GB3llVNEu56gG7JnUrO', '学生1018', 'student', NULL, NULL, NULL, 1),
-(NOW(), NOW(), 'admin_test_1020', '$2a$10$dJoD/SInbwvUYidtNNyjyeOg/4RdNui6d8GB3llVNEu56gG7JnUrO', 'Admin Test', 'admin', NULL, NULL, NULL, 1);
+(NOW(), NOW(), 'stu1018', '$2a$10$hunz6gI6cvoBVKRH2k09ZeJ8rHUP9ntINZyGyEt7mrlcXITgloQuq', '学生1018', 'student', NULL, NULL, NULL, 1),
+(NOW(), NOW(), 'admin_test_1020', '$2a$10$hunz6gI6cvoBVKRH2k09ZeJ8rHUP9ntINZyGyEt7mrlcXITgloQuq', 'Admin Test', 'admin', NULL, NULL, NULL, 1);

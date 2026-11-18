@@ -77,6 +77,13 @@ def main() -> None:
     labs = client.get(f"{BASE}/api/lab/student", params={"page": 1, "page_size": 100}, headers=sh).json()["data"]["items"]
     ids = sorted(l["id"] for l in labs)
     check("实验室种子 10 间且 id=8~17", len(labs) == 10 and ids == list(range(8, 18)), f"ids={ids[:3]}…")
+    # 中文内容断言：init.sql 导入通道字符集若错（latin1），id/数量全对但中文
+    # 全 mojibake（2026-11-18 实测踩坑：8/8 全绿但用户看到整页乱码）——
+    # 断言必须覆盖数据内容而不只是结构
+    lab_names = [l["name"] for l in labs]
+    check("实验室中文名正确（非 mojibake）",
+          "计算机组成原理实验室" in lab_names and "软件工程实验室" in lab_names,
+          f"样例={lab_names[0][:10]}")
 
     # 4. 学生预约 → 管理员看板可见（预约闭环）
     lab0 = labs[0]
