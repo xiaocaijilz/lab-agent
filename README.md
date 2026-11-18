@@ -1,5 +1,7 @@
 # 智能实验室预约系统（lab-agent）
 
+![CI](https://github.com/xiaocaijilz/lab-agent/actions/workflows/ci.yml/badge.svg)
+
 前后端分离的实验室预约平台：**Spring Boot 3.5 + Vue 3 / Element Plus +
 Python FastAPI AI 服务 + MySQL + Redis**。业务闭环（预约/审核/报修/通知）
 之外，最核心的差异化是**把大模型安全地接进了真实预约业务**——AI 助手
