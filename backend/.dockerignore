@@ -1,0 +1,12 @@
+# 构建上下文只留镜像需要的（上下文越小构建越快；.env 绝不能进镜像）
+.venv/
+knowledge/
+uploads/
+static/
+scripts/
+__pycache__/
+*.pyc
+.env
+.env.example
+.git/
+*.log

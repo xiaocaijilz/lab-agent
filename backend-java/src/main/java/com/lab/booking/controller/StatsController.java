@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * ⑮ 首页看板统计接口：GET /api/stats/overview + /api/stats/ai，
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/stats")
 @Validated
+@Tag(name = "统计看板", description = "KPI/趋势/AI 会话 trace 下钻")
 public class StatsController {
 
     private final StatsService statsService;

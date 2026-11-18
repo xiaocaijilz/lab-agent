@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * AI 对话接口（对齐 api/chat.py）：登录即可用，流式返回。
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/chat")
+@Tag(name = "AI 聊天", description = "SSE 透传代理到 Python 8001")
 public class ChatController {
 
     private final ChatService chatService;

@@ -24,3 +24,7 @@ backend/static/
 *.log
 .DS_Store
 Thumbs.db
+backend/models/
+# Docker 本地编排（.env 含密钥）
+/.env
+backend/wheels/

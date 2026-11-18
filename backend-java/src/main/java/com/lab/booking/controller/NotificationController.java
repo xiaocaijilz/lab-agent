@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * ㉓ 审核通知信箱（学生专属）：离线补偿的拉取侧。
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/notifications")
 @RequireStudent
+@Tag(name = "通知", description = "未读拉取/已读/未读数")
 public class NotificationController {
 
     private final NotificationService notificationService;

@@ -1,0 +1,44 @@
+# ⑱ CI：每次 push / PR 跑两件事——Java 全量单测 + 打包、前端 vite 构建。
+# 刻意不跑 Python 侧评测（booking/轨迹评测需要真实 DeepSeek key + Java/Python/
+# MySQL 全套服务在线，属于本地"评测先行"工作流而不是每次提交的检查门禁；
+# 且 backend 依赖 torch 镜像级体积，CI 装不起）。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    name: Java 单测 + 打包
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: 打包 + 全量单测（JUnit 114/114 基线）
+        run: mvn -B package
+
+  frontend:
+    name: 前端构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: vite 构建
+        run: npm run build

@@ -64,6 +64,12 @@ LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 # 调大模型接口的超时（秒）：流式回答一个字一个字来，60 秒足够覆盖长回答
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 
+# ⑰ Docker：容器里调 DeepSeek 需要走宿主代理（HTTP_PROXY/HTTPS_PROXY env），
+# 而本机直连不需要——用开关让 chat.py 的 httpx 客户端跟随环境代理。
+# 开 1 时必须同时给 NO_PROXY（java/mysql/redis 内部服务名），否则工具调用
+# 会被代理劫持（Clash 劫持 127.0.0.1 回环的 502 老坑，loadtest 实测同款）。
+LLM_USE_PROXY = os.getenv("LLM_USE_PROXY", "") == "1"
+
 # LLM 瞬时错误重试：429（限流）/ 5xx（服务端故障）/ 开流前网络错误做指数退避
 # 重试（1s → 2s → 4s 封顶）。AI 侧对 DeepSeek 的所有调用都是无副作用操作
 # （读回答/起草），重试天然安全；流式回答一旦开始输出就不再重试（避免重复

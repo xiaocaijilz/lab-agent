@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 设备接口（对齐 api/equipment.py）：读（GET /list）登录即可——学生在实验室
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 @RestController
 @RequestMapping("/api/equipment")
+@Tag(name = "设备", description = "设备列表与实时库存")
 public class EquipmentController {
 
     private final EquipmentService equipmentService;

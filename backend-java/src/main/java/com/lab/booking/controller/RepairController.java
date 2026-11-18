@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * ㉕ 设备报修接口。学生三个接口（提交/我的列表/我的详情）用 @RequireStudent
@@ -44,6 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 @RestController
 @RequestMapping("/api/repair")
+@Tag(name = "设备报修", description = "报修五态状态机/追加报修单")
 public class RepairController {
 
     private final RepairService repairService;

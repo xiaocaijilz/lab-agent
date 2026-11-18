@@ -1,0 +1,100 @@
+# ⑰ 部署工程化：mysql + redis + java(8000) + ai(8001) + nginx(前端入口)
+# 本地演示：docker compose up -d --build → 浏览器开 http://localhost:8080
+# （WEB_PORT 在 .env 里改，公网部署改成 80:80）
+# 密钥/密码全部走 .env（已 gitignore，模板见 .env.example），绝不写进本文件。
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: lab_booking
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  java:
+    build: ./backend-java
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/lab_booking?characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PASSWORD: ""
+      APP_UPLOAD_DIR: /data/uploads
+      APP_STATIC_DIR: /data/static
+      APP_AI_BASE_URL: http://ai:8001
+      # trace 下钻（㉙）在容器里继续可用：两容器把日志 tee 到共享卷 /logs
+      APP_AI_PYTHON_LOG: /logs/ai-8001.log
+      APP_AI_JAVA_LOG: /logs/java-run.log
+    volumes:
+      - ./backend/uploads:/data/uploads
+      - ./backend/static:/data/static
+      - logs:/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  ai:
+    build: ./backend
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      DB_NAME: lab_booking
+      JAVA_BASE_URL: http://java:8000
+      LLM_API_KEY: ${LLM_API_KEY}
+      # JWT 验签密钥必须与 Java 侧一致（.env 与 backend/.env 同源），
+      # 否则 /api/chat 的 get_current_user 验签失败 401（compose 实测踩坑）
+      SECRET_KEY: ${SECRET_KEY}
+      # DeepSeek 默认直连（实测可通）。仅当网络环境直连不通且代理规则可用时，
+      # 在 .env 设 LLM_USE_PROXY=1 + PROXY_URL（并保证 NO_PROXY 含内部服务名，
+      # 否则工具调用被代理劫持 502——老坑）；另注意 Clash TUN 模式会干扰容器
+      # 直连出口（实测 TLS 被重置，关掉 TUN/Clash 即恢复）
+      LLM_USE_PROXY: ${LLM_USE_PROXY:-0}
+      HTTP_PROXY: ${PROXY_URL:-}
+      HTTPS_PROXY: ${PROXY_URL:-}
+      NO_PROXY: java,127.0.0.1,localhost,mysql,redis
+      RAG_ENABLED: "1"
+      RAG_SYNC_MINUTES: "10"
+    volumes:
+      - knowledge:/app/knowledge
+      - logs:/logs
+    depends_on:
+      java:
+        condition: service_started
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      java:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  knowledge:
+  logs:

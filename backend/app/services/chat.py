@@ -31,6 +31,7 @@ from app.config import (
     LLM_MODEL,
     LLM_RETRY_BASE_S,
     LLM_TIMEOUT,
+    LLM_USE_PROXY,
     MAX_TOOL_ROUNDS,
     QUERY_REWRITE_ENABLED,
     RAG_ENABLED,
@@ -432,9 +433,10 @@ def rewrite_query_sync(pairs: list[tuple[str, str]], last: str,
     for attempt in range(LLM_MAX_RETRIES + 1):
         t0 = time.monotonic()
         try:
-            # trust_env=False：同 stream_chat，服务内部调用不跟随系统代理
+            # trust_env 由 LLM_USE_PROXY 控制（同 stream_chat：本机直连防代理
+            # 劫持，Docker 容器开代理调 DeepSeek）
             with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0),
-                              trust_env=False) as client:
+                              trust_env=LLM_USE_PROXY) as client:
                 resp = client.post(
                     f"{LLM_BASE_URL}/chat/completions",
                     json={
@@ -1001,12 +1003,13 @@ async def _stream_chat_impl(messages: list[ChatMessage], auth_header: str | None
         yield _sse({"type": "sources", "titles": [title for title, _ in hits]})
 
     async with httpx.AsyncClient(
-        # trust_env=False 必须显式关：Windows 上 httpx 默认读系统代理
-        # （注册表），开了 Clash 系统代理后 127.0.0.1 回环请求也会被劫持
-        # 到代理 → 工具调用 Java 8000 拿到 502 → 聊天降级。服务内部调用
-        # 只走直连，绝不跟随环境代理。
+        # trust_env 由 LLM_USE_PROXY 控制：本机直连必须关（Windows 上 httpx
+        # 默认读系统代理注册表，Clash 会把 127.0.0.1 回环劫持到代理 → 工具
+        # 调用 Java 8000 拿到 502 → 聊天降级）；Docker 容器里开 1 走宿主代理
+        # 调 DeepSeek（配合 NO_PROXY 排除 java/mysql/redis 内部主机名，
+        # 工具调用仍直连）。
         timeout=httpx.Timeout(connect=10.0, read=LLM_TIMEOUT, write=30.0, pool=10.0),
-        trust_env=False,
+        trust_env=LLM_USE_PROXY,
     ) as client:
         # ⑤ 工具模式：开启且有用户 token 时先走工具循环（实时数据）
         if TOOL_ENABLED and auth_header:

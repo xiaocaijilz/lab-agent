@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 操作审计日志接口（全栈补强 ③，只读 + 管理员专属）：
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 @RestController
 @RequestMapping("/api/audit-log")
+@Tag(name = "审计日志", description = "AOP 操作审计查询")
 public class AuditLogController {
 
     private final AuditLogService auditLogService;

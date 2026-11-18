@@ -24,6 +24,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import os
+
+# Windows 下 httpx 默认读系统代理（注册表）：Clash 开着时 127.0.0.1 回环
+# 也会被劫持到代理 → 502 空响应（2026-11-16 实测复现，register/login 全 502）。
+# 压测直连本机，绝不走代理——chat.py 的 trust_env=False 是同款原因。
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
+
 import httpx
 from sqlalchemy import text
 
@@ -124,32 +132,58 @@ def main():
             break
         equips += batch
         page += 1
-    pairs = []  # [(lab, equ, [(s,e)...])]
+    pairs = []  # [(lab, equ, [(s,e)...], free_slot)]
     for lab in labs:
         if len(pairs) >= N_LABS:
             break
         candidates = [e for e in equips if e["lab_id"] == lab["id"] and e["quantity"] >= 2]
         ss = slots(lab)
         if candidates and len(ss) >= 2:
-            pairs.append((lab, max(candidates, key=lambda e: e["quantity"]), ss))
+            pairs.append((lab, max(candidates, key=lambda e: e["quantity"]), ss, None))
     print(f"[setup] 夹具：{len(pairs)} 个实验室\n")
 
+    def first_free_slot(lab, equ, date_):
+        """挑第一个当前空闲的时段。固定首时段会撞真实预约（2026-11-16 实测：
+        lab17 首时段被真实整间预约占用，场景 1 的 1000 请求全部被正确拒绝、
+        成功数恒 0——夹具要测的是锁竞争路径，时段必须真的可约才有意义）"""
+        for s, e in slots(lab):
+            r = httpx.get(f"{BASE}/api/booking/availability", headers=tokens[0], timeout=30,
+                          params={"lab_id": lab["id"], "equipment_id": equ["id"],
+                                  "date": date_, "start_time": s, "end_time": e})
+            try:
+                if r.json().get("data", {}).get("available"):
+                    return (s, e)
+            except ValueError:
+                continue
+        return None
+
+    for i, (lab, equ, ss, _) in enumerate(pairs):
+        free = first_free_slot(lab, equ, d_tomorrow)
+        if free is None:
+            print(f"[setup] 警告：{lab['name']} 明天所有时段都被占用，跳过该夹具")
+            pairs[i] = None
+        else:
+            pairs[i] = (lab, equ, ss, free)
+    pairs = [p for p in pairs if p is not None]
+    if not pairs:
+        raise SystemExit("[setup] 明天没有任何可用时段，环境无法压测（真实预约占满）")
+
     # ---------- 场景 1：单实验室最坏情况 ----------
-    lab0, equ0, ss0 = pairs[0]
-    s, e = ss0[0]
+    lab0, equ0, ss0, free0 = pairs[0]
+    s, e = free0
     print(f"[1] 单实验室最坏情况：{lab0['name']} / {equ0['name']} / {s}-{e}，40 线程 × 25 次")
     body = {"lab_id": lab0["id"], "equipment_id": equ0["id"],
             "book_date": d_tomorrow, "start_time": s, "end_time": e, "remark": None}
     run_parallel("单实验室", lambda i: body, 40, ITERS, tokens)
 
     # ---------- 场景 2：多实验室并行 ----------
-    print(f"\n[2] 多实验室并行：{N_LABS} 个实验室 × 4 线程 × {ITERS} 次，各打各的")
+    print(f"\n[2] 多实验室并行：{len(pairs)} 个实验室 × 4 线程 × {ITERS} 次，各打各的")
     bodies = []
-    for lab, equ, ss in pairs:
-        s, e = ss[0]
+    for lab, equ, ss, free in pairs:
+        s, e = free
         bodies.append({"lab_id": lab["id"], "equipment_id": equ["id"],
                        "book_date": d_tomorrow, "start_time": s, "end_time": e, "remark": None})
-    run_parallel("多实验室", lambda i: bodies[i % N_LABS], 40, ITERS, tokens)
+    run_parallel("多实验室", lambda i: bodies[i % len(bodies)], 40, ITERS, tokens)
 
     # ---------- 场景 3：串行天花板（全部成功） ----------
     print(f"\n[3] 串行天花板：单线程 {SERIAL_ITERS} 次，轮换 10 实验室 × 时段（全部成功路径）")
@@ -158,7 +192,7 @@ def main():
     t_start = time.perf_counter()
     with httpx.Client(trust_env=False, timeout=60) as c:
         for i in range(SERIAL_ITERS):
-            lab, equ, ss = pairs[i % N_LABS]
+            lab, equ, ss, _free = pairs[i % len(pairs)]
             s, e = ss[(i // N_LABS) % len(ss)]
             tok = tokens[i % N_USERS]  # 每请求换用户：各实验室时段不对齐，
             # 同一用户会被一人一时段一单拦下（这是正确行为，不是后端 bug）

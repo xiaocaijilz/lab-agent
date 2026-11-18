@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 用户接口（对齐 api/user.py）：/me 系列登录即可；list / POST / PUT / DELETE 管理员专属。
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 @RestController
 @RequestMapping("/api/user")
+@Tag(name = "用户", description = "用户管理（管理员）")
 public class UserController {
 
     private final UserService userService;

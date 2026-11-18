@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 实验室接口（对齐 api/lab.py）：管理接口（list / POST / PUT / DELETE）管理员专属；
@@ -33,6 +34,7 @@ import java.util.List;
 @Validated
 @RestController
 @RequestMapping("/api/lab")
+@Tag(name = "实验室", description = "实验室列表与可约性")
 public class LabController {
 
     private final LabService labService;

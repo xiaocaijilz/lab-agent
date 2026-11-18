@@ -12,12 +12,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 认证接口（对齐 api/auth.py）：login / register 都在拦截器排除清单里，无需登录。
  */
 @RestController
 @RequestMapping("/api/auth")
+@Tag(name = "认证", description = "登录/注册/退出")
 public class AuthController {
 
     private final AuthService authService;

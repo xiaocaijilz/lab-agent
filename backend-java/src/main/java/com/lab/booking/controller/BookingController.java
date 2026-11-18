@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 预约接口（对齐 api/booking.py）：学生三个接口（POST ""、GET /my、cancel）
@@ -35,6 +36,7 @@ import java.time.LocalDate;
 @Validated
 @RestController
 @RequestMapping("/api/booking")
+@Tag(name = "预约", description = "预约创建/取消/审核/列表（冲突矩阵）")
 public class BookingController {
 
     private final BookingService bookingService;

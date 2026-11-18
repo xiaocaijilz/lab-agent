@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 文件接口（对齐 api/file.py）：multipart 表单字段名为 file（前端 FormData
@@ -18,6 +19,7 @@ import org.springframework.web.multipart.MultipartFile;
  */
 @RestController
 @RequestMapping("/api/file")
+@Tag(name = "文件", description = "报修图片上传/读取")
 public class FileController {
 
     private final FileService fileService;
