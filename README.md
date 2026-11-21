@@ -84,6 +84,8 @@ flowchart LR
 | 预约流程评测 | **8 场景 59 断言全过**（真实 DeepSeek；含越权诱导/冲突拒绝/多轮修改） | `backend/scripts/eval_booking_flow.py` |
 | 轨迹评测 | **6 场景 × 3 次多数票 = 18/18**（含 jailbreak/不存在资源诚实性） | `backend/scripts/eval_trajectory.py` |
 | RAG 检索 | **Recall 1.000 / MRR 0.923**（120 问测试集，top-5，生产管线） | `backend/scripts/eval_rag.py` |
+| 工具路由分流 | **13/14 = 0.929**（该调的调、不该调的没调；唯一半扣=护栏引导设备类问题多查一步可约性，安全性方向的良性副作用） | `backend/scripts/eval_tool_routing.py` |
+| 生成忠实度/相关性 | **1.0 / 1.0**（50 条抽样、双裁判独立投票，答案必须忠于知识库原文） | `backend/scripts/eval_generation.py` |
 | JUnit | **114/114**（冲突矩阵/报修状态机/日志解析边界） | `backend-java` 下 `mvn test` |
 | 浏览器 QA | **聊天全链路 27/27、trace 下钻 17/17、看板回归全绿** | `frontend/qa-*.mjs` |
 | 并发吞吐 | **40 并发写预约：锁路径 120 req/s（p50 26ms），成功数精确=库存 24/24 零超卖**；多实验室并行 249 req/s；无锁降级路径 310 req/s 但超卖 1 台（25/24）——锁的正确性代价可量化 | `backend/scripts/loadtest_qps.py` |
@@ -169,5 +171,6 @@ backend-java/   Spring Boot 3.5 业务后端（8000）：预约/审核/报修/�
 backend/        FastAPI AI 服务（8001）：RAG + 工具循环 + 评测脚本（scripts/）
 frontend/       Vue 3 + Element Plus 管理端（5173）：看板/聊天/预约/报修 + 浏览器 QA 脚本
 docs/           计划/架构/答辩稿 + 页面截图（images/）
+docker/         五容器 compose 编排（mysql 自动初始化 + redis + java + ai + nginx 单入口）+ 全链路验证脚本
 backend/sql/    建库 DDL 与增量 ALTER（一次性脚本含回滚说明）
 ```
