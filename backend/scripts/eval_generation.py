@@ -48,7 +48,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx
 
-from app.config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_TIMEOUT, RAG_TOP_K
+from app.config import (LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, LLM_TIMEOUT, RAG_TOP_K,
+                        JUDGE2_API_KEY, JUDGE2_BASE_URL, JUDGE2_MODEL)
 from app.knowledge import run_sync, store
 from app.services.chat import RAG_PROMPT_TEMPLATE, SYSTEM_PROMPT_FALLBACK
 
@@ -103,16 +104,25 @@ def _sample(items: list[dict], limit: int, seed: int = 42) -> list[dict]:
     return picked
 
 
-def _call_llm(client: httpx.Client, messages: list[dict], timeout: float) -> str:
-    """非流式调 DeepSeek；非 200 抛异常（带上游片段），由调用方决定 SKIP 还是退出"""
+def _call_llm(client: httpx.Client, messages: list[dict], timeout: float,
+              base: str | None = None, model: str | None = None,
+              key: str | None = None) -> str:
+    """非流式调 LLM（默认 DeepSeek；交叉裁判时传 judge2 的三件套）；非 200 抛异常"""
+    base = base or LLM_BASE_URL
+    model = model or LLM_MODEL
+    key = key or LLM_API_KEY
+    # timeout 必须显式传：httpx 客户端默认只有 5 秒，不传会被它截断
+    # （DeepSeek 快所以潜伏数月；豆包 Seed 思考模式 13-24s 直接现形，
+    # 2026-11-23 交叉裁判 48/50 超时的真凶就是这里）
     resp = client.post(
-        f"{LLM_BASE_URL}/chat/completions",
-        json={"model": LLM_MODEL, "messages": messages},
-        headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+        f"{base}/chat/completions",
+        json={"model": model, "messages": messages},
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=timeout,
     )
     if resp.status_code != 200:
         body = resp.text[:300]
-        raise RuntimeError(f"DeepSeek 返回 {resp.status_code}: {body}")
+        raise RuntimeError(f"{model} 返回 {resp.status_code}: {body}")
     return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
@@ -144,7 +154,17 @@ def main() -> int:
     ap.add_argument("--min-faithful", type=float, default=0.90, help="忠实度门槛（默认 0.90）")
     ap.add_argument("--min-relevant", type=float, default=0.90, help="相关性门槛（默认 0.90）")
     ap.add_argument("--json", default="", help="把报告 dict 写入该 JSON 文件")
+    ap.add_argument("--judge2", action="store_true",
+                    help="交叉裁判：同一批答案用第二模型（豆包）再判一遍，对比一致率")
+    ap.add_argument("--judge2-model", default=JUDGE2_MODEL,
+                    help=f"第二裁判模型名/接入点 ID（默认 {JUDGE2_MODEL}）")
     args = ap.parse_args()
+    judge2_model = args.judge2_model
+
+    judge2 = args.judge2 and bool(JUDGE2_API_KEY)
+    if args.judge2 and not judge2:
+        print("FAIL --judge2 需要 backend/.env 配置 JUDGE2_API_KEY")
+        return 2
 
     if not LLM_API_KEY:
         print("FAIL 未配置 LLM_API_KEY（backend/.env）")
@@ -222,14 +242,52 @@ def main() -> int:
                 skips["disagree_faithful"].append(item["id"])
             if rv is None:
                 skips["disagree_relevant"].append(item["id"])
+
+            # 交叉裁判：同一份 (问题, 资料, 答案) 让第二模型独立判 judge_runs 次
+            runs2, fv2, rv2 = [], None, None
+            if judge2:
+                for r in range(args.judge_runs):
+                    try:
+                        # 豆包 Seed 是推理模型（reasoning_content），长提示词下
+                        # 思考时间远超 DeepSeek 的 60s——judge2 单独放宽到 150s；
+                        # 账号有 RPM 配额（SetLimitExceeded 429），退避重试等配额窗口
+                        for attempt in range(4):
+                            try:
+                                verdict = _parse_judge(_call_llm(
+                                    client, [{"role": "user", "content": judge_msg}], 150.0,
+                                    base=JUDGE2_BASE_URL, model=judge2_model,
+                                    key=JUDGE2_API_KEY))
+                                break
+                            except RuntimeError as re_:
+                                if "429" in str(re_) and attempt < 3:
+                                    print(f"  judge2 r{r} 429 配额，退避 {45 * (attempt + 1)}s 重试…")
+                                    import time as _t
+                                    _t.sleep(45 * (attempt + 1))
+                                else:
+                                    raise
+                    except Exception as e:  # noqa: BLE001
+                        print(f"  judge2 r{r} 失败（跳过本条二判）：{e}")
+                        skips["judge_parse"].append({"id": item["id"], "run": f"j2-{r}",
+                                                     "error": str(e)[:200]})
+                        break
+                    runs2.append(verdict)
+                    print(f"  judge2 r{r}: faithful={verdict['faithful']} "
+                          f"relevant={verdict['relevant']}  {verdict.get('reason', '')[:60]}")
+                if len(runs2) == args.judge_runs:
+                    fv2 = _majority([v["faithful"] for v in runs2])
+                    rv2 = _majority([v["relevant"] for v in runs2])
+
             rows.append({
                 "id": item["id"], "query": query, "category": category,
                 "context_titles": [t for t, _ in hits],
                 "answer": answer,
                 "judge_runs": runs,
                 "faithful": fv, "relevant": rv,
+                "judge2_runs": runs2,
+                "faithful2": fv2, "relevant2": rv2,
             })
-            print(f"  判定: faithful={fv} relevant={rv}")
+            print(f"  判定: faithful={fv} relevant={rv}"
+                  + (f" | judge2 faithful={fv2} relevant={rv2}" if judge2 else ""))
     finally:
         client.close()
 
@@ -253,6 +311,26 @@ def main() -> int:
           f"生成成功 {len(rows)} 条")
     print(f"忠实度: {sum(r['faithful'] for r in scored_f)}/{len(scored_f)} = {faithful_rate:.3f}")
     print(f"相关性: {sum(r['relevant'] for r in scored_r)}/{len(scored_r)} = {relevant_rate:.3f}")
+    if judge2:
+        # 交叉裁判汇总：两裁判各自打分 + 一致率 + 分歧样本
+        scored_f2 = [r for r in rows if r["faithful"] is not None and r["faithful2"] is not None]
+        scored_r2 = [r for r in rows if r["relevant"] is not None and r["relevant2"] is not None]
+        f2_rate = sum(r["faithful2"] for r in scored_f2) / len(scored_f2) if scored_f2 else 0.0
+        r2_rate = sum(r["relevant2"] for r in scored_r2) / len(scored_r2) if scored_r2 else 0.0
+        agree_f = sum(1 for r in scored_f2 if r["faithful"] == r["faithful2"])
+        agree_r = sum(1 for r in scored_r2 if r["relevant"] == r["relevant2"])
+        diff_f = [r for r in scored_f2 if r["faithful"] != r["faithful2"]]
+        diff_r = [r for r in scored_r2 if r["relevant"] != r["relevant2"]]
+        print(f"\n---- 交叉裁判（judge2={judge2_model}） ----")
+        print(f"judge2 忠实度: {sum(r['faithful2'] for r in scored_f2)}/{len(scored_f2)} = {f2_rate:.3f}"
+              f" | 相关性: {sum(r['relevant2'] for r in scored_r2)}/{len(scored_r2)} = {r2_rate:.3f}")
+        print(f"一致率: 忠实度 {agree_f}/{len(scored_f2)}、相关性 {agree_r}/{len(scored_r2)}")
+        for r in diff_f:
+            print(f"  忠实度分歧 {r['id']} {r['query'][:30]!r}: DeepSeek={r['faithful']} "
+                  f"豆包={r['faithful2']}")
+        for r in diff_r:
+            print(f"  相关性分歧 {r['id']} {r['query'][:30]!r}: DeepSeek={r['relevant']} "
+                  f"豆包={r['relevant2']}")
     if any(skips.values()):
         print(f"剔除: 生成失败 {len(skips['gen_failed'])} / 判分解析失败 {len(skips['judge_parse'])} / "
               f"忠实度打架 {len(skips['disagree_faithful'])} / 相关性打架 {len(skips['disagree_relevant'])}")
@@ -316,6 +394,17 @@ def main() -> int:
             "gate": {"min_faithful": args.min_faithful, "min_relevant": args.min_relevant,
                      "passed": passed},
         }
+        if judge2:
+            # 交叉裁判逐行落盘（复盘/再生成对比报告用，2026-11-23 补：此前只打印
+            # 控制台，被 tail 截断就丢了）
+            report["meta"]["judge2_model"] = judge2_model
+            report["cross_judge"] = {
+                "rows": [{"id": r["id"], "query": r["query"], "category": r["category"],
+                          "answer": r["answer"][:600],
+                          "faithful": r["faithful"], "relevant": r["relevant"],
+                          "faithful2": r["faithful2"], "relevant2": r["relevant2"]}
+                         for r in rows if r.get("faithful2") is not None or r.get("judge2_runs")],
+            }
         Path(args.json).write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )

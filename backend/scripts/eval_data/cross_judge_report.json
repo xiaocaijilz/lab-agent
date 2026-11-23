@@ -1,0 +1,264 @@
+{
+  "testset": "D:\\BaiduNetdiskDownload\\lab--agent\\backend\\scripts\\eval_data\\rag_testset.json",
+  "meta": {
+    "judge_model": "deepseek-chat",
+    "judge_runs": 2,
+    "sample_seed": 42,
+    "sampled": 50,
+    "total": 120,
+    "generated_at": "2026-11-23",
+    "note": "judge 与被评模型相同（self-judge）：指标是相对量，用于改代码前后对比，非绝对质量认证",
+    "judge2_model": "doubao-seed-2-0-lite-260428"
+  },
+  "totals": {
+    "faithful_rate": 1.0,
+    "relevant_rate": 1.0,
+    "scored_faithful": 16,
+    "scored_relevant": 16
+  },
+  "by_category": {
+    "hours": {
+      "n": 8,
+      "faithful_rate": 1.0,
+      "relevant_rate": 1.0
+    },
+    "lab": {
+      "n": 8,
+      "faithful_rate": 1.0,
+      "relevant_rate": 1.0
+    }
+  },
+  "skips": {
+    "gen_failed": [
+      {
+        "id": "auto_safety_17",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_safety_14",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_safety_15",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_safety_11",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_25",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_9",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_42",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_39",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_28",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_35",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_31",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_34",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_24",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_equip_37",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_overview_count",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "auto_rules_flow",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_01",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_02",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_03",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_04",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_05",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_06",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_07",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_08",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_09",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_10",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_11",
+        "error": "[Errno 11001] getaddrinfo failed"
+      },
+      {
+        "id": "hard_12",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_13",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_15",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_19",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_20",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_23",
+        "error": "[Errno 11004] getaddrinfo failed"
+      },
+      {
+        "id": "hard_25",
+        "error": "[Errno 11004] getaddrinfo failed"
+      }
+    ],
+    "judge_parse": [
+      {
+        "id": "auto_hours_close_17",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_close_10",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_15",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_10",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_close_12",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_close_14",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_close_15",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_hours_17",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_loc_16",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_loc_12",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_cap_9",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_cap_13",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_loc_13",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_cap_15",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_cap_8",
+        "run": "j2-0",
+        "error": "doubao-seed-2-0-lite-260428 返回 429: {\"error\":{\"code\":\"SetLimitExceeded\",\"message\":\"Your account [2134804534] has reached the set usage limit for the [doubao-seed-2-0-lite] model, and the model service"
+      },
+      {
+        "id": "auto_lab_loc_17",
+        "run": "j2-0",
+        "error": "[Errno 11001] getaddrinfo failed"
+      }
+    ],
+    "disagree_faithful": 0,
+    "disagree_relevant": 0
+  },
+  "bad": [],
+  "gate": {
+    "min_faithful": 0.9,
+    "min_relevant": 0.9,
+    "passed": true
+  },
+  "cross_judge": {
+    "rows": []
+  }
+}

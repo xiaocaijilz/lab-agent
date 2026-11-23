@@ -61,6 +61,13 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 
+# 交叉裁判（2026-11-23）：第二个模型独立判同一批生成答案，补"DeepSeek 判
+# DeepSeek"的自评偏差。豆包（火山方舟）OpenAI 兼容接口；key 在 .env，
+# 绝不打印/入库
+JUDGE2_API_KEY = os.getenv("JUDGE2_API_KEY", "")
+JUDGE2_BASE_URL = os.getenv("JUDGE2_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
+JUDGE2_MODEL = os.getenv("JUDGE2_MODEL", "Doubao-Seed-2.1-lite")
+
 # 调大模型接口的超时（秒）：流式回答一个字一个字来，60 秒足够覆盖长回答
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 
