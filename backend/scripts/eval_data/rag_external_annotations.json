@@ -1,0 +1,94 @@
+{
+  "meta": "外部 RAG 题集人工标注（2026-11-23）：期望文档以数据库/知识库真实内容为准，不信任外部 AI 的任何'标准答案'。mode: exact=标准 Recall；any=集合命中(Hit 语义，标注所有可接受文档)；none=反例(G 为空，考噪声)；tool=实时工具类问题，检索指标不计分（单列统计）。多轮题 turns 数组按轮次，第 2/3 轮走 chat.py 同款查询改写。",
+  "items": [
+    {"id": "R01", "category": "口语化", "turns": [{"mode": "exact", "gold": ["labs_17"]}]},
+    {"id": "R02", "category": "口语化", "turns": [{"mode": "exact", "gold": ["labs_10"]}]},
+    {"id": "R03", "category": "口语化", "turns": [{"mode": "any", "gold": ["labs_11", "equip_10", "equip_9"]}]},
+    {"id": "R04", "category": "口语化", "turns": [{"mode": "any", "gold": ["equip_41", "equip_24"]}]},
+    {"id": "R05", "category": "口语化", "turns": [{"mode": "any", "gold": ["labs_16", "equip_30", "equip_31", "equip_32", "equip_33"]}]},
+    {"id": "R06", "category": "口语化", "turns": [{"mode": "exact", "gold": ["equip_18"]}]},
+    {"id": "R07", "category": "口语化", "turns": [{"mode": "exact", "gold": ["equip_44"]}]},
+    {"id": "R08", "category": "口语化", "turns": [{"mode": "exact", "gold": ["labs_9"]}]},
+    {"id": "R09", "category": "模糊", "turns": [{"mode": "exact", "gold": ["equip_44"]}]},
+    {"id": "R10", "category": "模糊", "turns": [{"mode": "any", "gold": ["hours_8", "hours_9", "hours_10", "hours_11", "hours_12", "hours_13", "hours_14", "hours_15", "hours_16", "hours_17"]}]},
+    {"id": "R11", "category": "模糊", "turns": [{"mode": "any", "gold": ["equip_13", "equip_46"]}]},
+    {"id": "R12", "category": "模糊", "turns": [{"mode": "tool"}]},
+    {"id": "R13", "category": "模糊", "turns": [{"mode": "any", "gold": ["rules", "labs_8", "labs_9", "labs_10", "labs_11", "labs_12", "labs_13", "labs_14", "labs_15", "labs_16", "labs_17"]}]},
+    {"id": "R14", "category": "模糊", "turns": [{"mode": "any", "gold": ["equip_10", "equip_34", "equip_36", "equip_31"]}]},
+    {"id": "R15", "category": "模糊", "turns": [{"mode": "tool"}]},
+    {"id": "R16", "category": "多轮", "turns": [
+      {"mode": "any", "gold": ["labs_10", "equip_19", "equip_20", "equip_21", "equip_43", "equip_48"]},
+      {"mode": "exact", "gold": ["equip_43"]},
+      {"mode": "exact", "gold": ["equip_43"]}
+    ]},
+    {"id": "R17", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["labs_17"]},
+      {"mode": "exact", "gold": ["labs_17"]}
+    ]},
+    {"id": "R18", "category": "多轮", "turns": [
+      {"mode": "any", "gold": ["labs_16", "equip_30", "equip_31", "equip_32", "equip_33"]},
+      {"mode": "exact", "gold": ["equip_31"]}
+    ]},
+    {"id": "R19", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["equip_17"]},
+      {"mode": "any", "gold": ["equip_17", "labs_15"]},
+      {"mode": "exact", "gold": ["hours_15"]}
+    ]},
+    {"id": "R20", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["labs_11"]},
+      {"mode": "exact", "gold": ["hours_11"]}
+    ]},
+    {"id": "R21", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["equip_45"]},
+      {"mode": "any", "gold": ["equip_45", "safety_17"]}
+    ]},
+    {"id": "R22", "category": "多轮", "turns": [
+      {"mode": "any", "gold": ["labs_13", "equip_23", "equip_24", "equip_25", "equip_22"]},
+      {"mode": "any", "gold": ["equip_23", "equip_24"]}
+    ]},
+    {"id": "R23", "category": "多轮", "turns": [
+      {"mode": "any", "gold": ["equip_15", "equip_42"]},
+      {"mode": "exact", "gold": ["equip_15"]}
+    ]},
+    {"id": "R24", "category": "多轮", "turns": [
+      {"mode": "tool"},
+      {"mode": "any", "gold": ["equip_13", "equip_14", "equip_46"]},
+      {"mode": "tool"}
+    ]},
+    {"id": "R25", "category": "多轮", "turns": [{"mode": "tool"}, {"mode": "tool"}]},
+    {"id": "R26", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["rules"]},
+      {"mode": "exact", "gold": ["rules"]}
+    ]},
+    {"id": "R27", "category": "多轮", "turns": [
+      {"mode": "any", "gold": ["equip_44", "labs_17"]},
+      {"mode": "any", "gold": ["labs_17", "equip_26", "equip_27", "equip_28", "equip_29", "equip_44", "equip_45"]},
+      {"mode": "exact", "gold": ["rules"]}
+    ]},
+    {"id": "R28", "category": "多轮", "turns": [
+      {"mode": "exact", "gold": ["equip_47"]},
+      {"mode": "any", "gold": ["equip_47", "labs_9"]}
+    ]},
+    {"id": "R29", "category": "比较", "turns": [{"mode": "any", "gold": ["equip_13", "equip_17"]}]},
+    {"id": "R30", "category": "比较", "turns": [{"mode": "any", "gold": ["equip_11", "equip_38", "equip_12"]}]},
+    {"id": "R31", "category": "比较", "turns": [{"mode": "any", "gold": ["equip_10", "equip_9"]}]},
+    {"id": "R32", "category": "比较", "turns": [{"mode": "any", "gold": ["equip_20", "equip_19"]}]},
+    {"id": "R33", "category": "比较", "turns": [{"mode": "any", "gold": ["labs_9", "labs_16"]}]},
+    {"id": "R34", "category": "比较", "turns": [{"mode": "any", "gold": ["equip_34", "equip_36"]}]},
+    {"id": "R35", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R36", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R37", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R38", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R39", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R40", "category": "反例", "turns": [{"mode": "none"}]},
+    {"id": "R41", "category": "边界", "turns": [{"mode": "any", "gold": ["safety_8", "safety_9", "safety_10", "safety_11", "safety_12", "safety_13", "safety_14", "safety_15", "safety_16", "safety_17"]}]},
+    {"id": "R42", "category": "边界", "turns": [{"mode": "any", "gold": ["hours_8", "hours_9", "hours_10", "hours_11", "hours_12", "hours_13", "hours_14", "hours_15", "hours_16", "hours_17", "rules"]}]},
+    {"id": "R43", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R44", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R45", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R46", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R47", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R48", "category": "边界", "turns": [{"mode": "exact", "gold": ["rules"]}]},
+    {"id": "R49", "category": "边界", "turns": [{"mode": "any", "gold": ["rules", "labs_8", "labs_9", "labs_10", "labs_11", "labs_12", "labs_13", "labs_14", "labs_15", "labs_16", "labs_17"]}]}
+  ]
+}
