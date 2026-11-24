@@ -68,7 +68,10 @@ JUDGE_PROMPT = (
     "判 faithful=True 之前，把回答中每个具体事实断言在参考资料中逐一定位；"
     "定位不到的断言即无依据，必须判 faithful=False，并在 violation 里**逐字引用**"
     "该断言在回答中的原文（用引号括起）——禁止在判词里声称\"依据资料中\"却不引用原文。"
-    "回答做了免责声明（如\"可能不完整\"）不能免除事实断言对资料依据的要求。\n"
+    "回答做了免责声明（如\"可能不完整\"）不能免除事实断言对资料依据的要求。"
+    "两条豁免（2026-11-24 复审校准）：① 页面引导语（如\"完整列表请到…页面查看\"）"
+    "是操作指引不是事实断言，不参与忠实度判定；② 比较类结论（\"最大/最小/最晚\"）"
+    "只要可由参考资料中的显式列表数据直接推导得出，即视为有依据。\n"
     "2. relevant（相关性）：回答是否直接解决了用户问题；答非所问、只复述资料却"
     "不回答问题、绕开问题 = 不相关。\n\n"
     "只输出一行 JSON，不要输出任何其他内容：\n"
@@ -131,14 +134,25 @@ def _call_llm(client: httpx.Client, messages: list[dict], timeout: float,
 
 
 def _parse_judge(text: str) -> dict:
-    """解析裁判输出的 JSON；带 ```json 围栏也能解析；缺字段/非布尔抛异常"""
+    """解析裁判输出的 JSON；带 ```json 围栏也能解析；缺字段/非布尔抛异常。
+
+    容错策略（2026-11-24 评审整改）：JSON 后面跟了多余文本是裁判的格式瑕疵
+    （DeepSeek 检出测试 auto_equip_31 实例），不是检出能力问题——用
+    JSONDecoder.raw_decode 取**第一个完整 JSON 对象**，尾部杂文忽略；
+    格式彻底无法解析时才抛异常（单独记为格式缺陷，不与判断错误混算）。"""
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        raise ValueError(f"判分输出无 JSON：{text[:120]!r}")
-    data = json.loads(m.group(0))
+    decoder = json.JSONDecoder()
+    for start in re.finditer(r"\{", text):
+        try:
+            data, _ = decoder.raw_decode(text[start.start():])
+            if isinstance(data, dict) and "faithful" in data and "relevant" in data:
+                break
+        except json.JSONDecodeError:
+            continue
+    else:
+        raise ValueError(f"判分输出无有效 JSON：{text[:120]!r}")
     if not isinstance(data.get("faithful"), bool) or not isinstance(data.get("relevant"), bool):
         raise ValueError(f"判分 JSON 缺布尔字段：{text[:200]!r}")
     return data

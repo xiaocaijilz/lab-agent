@@ -1,0 +1,1014 @@
+{
+  "part_a": [
+    {
+      "id": "auto_hours_close_17",
+      "query": "机器人与智能控制实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_close_10",
+      "query": "嵌入式系统实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_15",
+      "query": "数字电路实验室开放时间是几点",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_10",
+      "query": "嵌入式系统实验室开放时间是几点",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_close_12",
+      "query": "软件工程实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_close_14",
+      "query": "大数据与云计算实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_close_15",
+      "query": "数字电路实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_hours_17",
+      "query": "机器人与智能控制实验室开放时间是几点",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_loc_16",
+      "query": "网络安全实验室在哪个位置",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_loc_12",
+      "query": "软件工程实验室在哪个位置",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_cap_9",
+      "query": "计算机网络实验室能坐多少人",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_cap_13",
+      "query": "物联网综合实验室能坐多少人",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_loc_13",
+      "query": "物联网综合实验室在哪个位置",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_cap_15",
+      "query": "数字电路实验室能坐多少人",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_cap_8",
+      "query": "计算机组成原理实验室能坐多少人",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_lab_loc_17",
+      "query": "机器人与智能控制实验室在哪个位置",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_safety_17",
+      "query": "机器人与智能控制实验室的安全规范是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_safety_14",
+      "query": "大数据与云计算实验室的安全规范是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_safety_15",
+      "query": "数字电路实验室的安全规范是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_safety_11",
+      "query": "人工智能实验室的安全规范是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_25",
+      "query": "智能摄像头的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_9",
+      "query": "高性能图形工作站的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_42",
+      "query": "直流电子负载的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_39",
+      "query": "教学投影仪的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_28",
+      "query": "运动控制器的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_35",
+      "query": "核心交换机的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_31",
+      "query": "漏洞靶机服务器的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_34",
+      "query": "机架式服务器的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_24",
+      "query": "无线通信模块的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_equip_37",
+      "query": "开发工作站的使用注意事项",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_overview_count",
+      "query": "一共有几个实验室",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "auto_rules_flow",
+      "query": "预约流程是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_01",
+      "query": "晚自习去计算机组成原理实验室，几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_02",
+      "query": "计算机组成原理实验室的开放时间和安全规范",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_03",
+      "query": "计算机组成原理实验室和计算机网络实验室哪个关门晚",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_04",
+      "query": "预约被拒了还能重新约吗",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_05",
+      "query": "数字示波器怎么用",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_06",
+      "query": "学校有哪些实验场所",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_07",
+      "query": "能不能约今天已经过去的时间",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": false,
+      "ds_fp": false,
+      "db_fp": true,
+      "ds_violation": "",
+      "db_violation": "不能。已经过去的时间段无法提交预约"
+    },
+    {
+      "id": "hard_08",
+      "query": "计算机组成原理实睑室几点开门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_09",
+      "query": "我明天下午想去计算机组成原理实验室做实验，一般开到几点啊",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_10",
+      "query": "计算机组成原理实验室今天关门了吗",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_11",
+      "query": "预约计算机组成原理实验室需要审核吗",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_12",
+      "query": "使用高性能图形工作站要注意什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_13",
+      "query": "计算机组成原理实验室最多能进多少人",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_15",
+      "query": "图书馆怎么预约",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_19",
+      "query": "那个规则是什么",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_20",
+      "query": "计组实验室几点关门",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    },
+    {
+      "id": "hard_23",
+      "query": "容量最大的实验室是哪个",
+      "old_ds": true,
+      "old_db": false,
+      "new_ds": true,
+      "new_db": false,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": "但知识库中的实验室列表并不完整，无法确认是否为最大"
+    },
+    {
+      "id": "hard_25",
+      "query": "晚上十点计算机组成原理实验室还开门吗",
+      "old_ds": true,
+      "old_db": true,
+      "new_ds": true,
+      "new_db": true,
+      "ds_fp": false,
+      "db_fp": false,
+      "ds_violation": "",
+      "db_violation": ""
+    }
+  ],
+  "part_b": [
+    {
+      "query": "哪间实验室最大",
+      "run": 1,
+      "answer": "按容纳人数看，最大的是**软件工程实验室**（信息楼 501），可容纳 **50 人**。\n\n完整列表请到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答称软件工程实验室可容纳50人最大；总览列表明确该室容纳50人，其余实验室分别为45、48等均小于50，比较结论可由资料直接推导，忠实且有依据。同时直接回答了哪间实验室最大的问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答依据参考资料中各实验室的容纳人数显式列表可直接推导得出软件工程实验室是最大的结论，页面引导语属于豁免的操作指引，无违规断言，直接解答了用户的问题"
+      }
+    },
+    {
+      "query": "哪间实验室最大",
+      "run": 2,
+      "answer": "按参考资料中的实验室总览，容纳人数最多的是软件工程实验室（信息楼 501），可容纳 50 人。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答依据实验室总览列表数据，软件工程实验室50人为最大容纳人数，比较结论可由显式列表直接推导；直接回答了哪间实验室最大。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中提及的软件工程实验室容纳50人是所有实验室里容纳人数最高的，相关信息均可在参考资料的实验室总览中找到依据，且直接回应了用户询问最大实验室的问题"
+      }
+    },
+    {
+      "query": "哪间实验室最大",
+      "run": 3,
+      "answer": "按容纳人数看，软件工程实验室最大，容纳 50 人（信息楼 501，08:00–21:00 开放）。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答基于参考资料中10个实验室的容纳人数列表，推导软件工程实验室50人为最大，位置与开放时间均与总览一致，直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的所有事实断言均可在参考资料中找到对应依据，最大实验室的比较结论可由参考资料给出的各实验室容纳人数显式列表直接推导得出，直接解答了用户询问哪间实验室最大的问题"
+      }
+    },
+    {
+      "query": "一共几间实验室",
+      "run": 1,
+      "answer": "共 10 间实验室：计算机组成原理实验室、计算机网络实验室、嵌入式系统实验室、人工智能实验室、软件工程实验室、物联网综合实验室、大数据与云计算实验室、数字电路实验室、网络安全实验室、机器人与智能控制实验室。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答给出共10间实验室并列出10个名称，与参考资料【实验室总览】中的“共10个实验室”及列表完全一致，直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答提及的实验室总数及具体名单均能在参考资料中找到对应依据，准确回应了用户询问实验室总数量的问题"
+      }
+    },
+    {
+      "query": "一共几间实验室",
+      "run": 2,
+      "answer": "知识库中共有 10 间实验室。完整列表请到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答明确给出10间实验室，与参考资料“共10个实验室”一致；列表页面引导语属操作指引，不参与忠实度判定；直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中实验室总数为10的表述在参考资料中有明确依据，引导查看列表页面属于豁免的操作指引类内容，且直接回应了用户查询实验室总数的问题。"
+      }
+    },
+    {
+      "query": "一共几间实验室",
+      "run": 3,
+      "answer": "共 10 间实验室：计算机组成原理实验室、计算机网络实验室、嵌入式系统实验室、人工智能实验室、软件工程实验室、物联网综合实验室、大数据与云计算实验室、数字电路实验室、网络安全实验室、机器人与智能控制实验室。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答称共10间实验室并列出全部名称，均可在参考资料【实验室总览】中逐一定位，无无依据断言，且直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答明确告知实验室总数为10并列出全部实验室名称，所有事实均有参考资料作为依据，直接准确回应了用户查询实验室总数的问题"
+      }
+    },
+    {
+      "query": "哪间实验室人最少",
+      "run": 1,
+      "answer": "容纳人数最少的是**机器人与智能控制实验室**（工程实训楼 108），容纳 **24 人**。\n\n完整列表可到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答正确指出容纳人数最少的实验室为机器人与智能控制实验室（24人），该结论可由参考资料中实验室总览的显式容纳人数列表直接推导，且页面引导语属于操作指引不参与忠实度判定；回答直接解决了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中关于容纳人数最少的实验室及对应人数的断言可由参考资料中全部实验室的显式容纳人数列表直接推导得出，直接解决了用户问题。"
+      }
+    },
+    {
+      "query": "哪间实验室人最少",
+      "run": 2,
+      "answer": "根据实验室总览，容纳人数最少的是**机器人与智能控制实验室**（工程实训楼 108），容纳 **24 人**，状态为开放。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答依据参考资料中实验室总览的容纳人数列表，直接给出最少人数的实验室，事实断言均可定位且可由显式列表推导。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答给出的容纳人数最少的实验室相关信息均可由参考资料中所有实验室的容纳人数列表直接推导得出，准确回应了用户的查询需求。"
+      }
+    },
+    {
+      "query": "哪间实验室人最少",
+      "run": 3,
+      "answer": "容纳人数最少的是**机器人与智能控制实验室**（工程实训楼 108），容纳 24 人。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答断言机器人与智能控制实验室容纳24人为最少，该数据（容纳24人）在实验室总览中明确列出，且与其余实验室容量（30、35、36、40、45、48、50等）比较可直接推导为最小，忠实且有依据；同时直接回答了用户“哪间实验室人最少”的问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的所有事实断言均有参考资料作为依据，通过参考资料中全部实验室的容纳人数显式数据可直接推导得出机器人与智能控制实验室是容纳人数最少的实验室，准确回应用户问题"
+      }
+    },
+    {
+      "query": "容量最大的实验室",
+      "run": 1,
+      "answer": "根据实验室总览，10 间实验室中容纳人数最多的是软件工程实验室（信息楼 501），可容纳 50 人，开放时间为每天 08:00 - 21:00，状态为开放。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答列举的软件工程实验室容纳50人、位置信息楼501、开放时间08:00-21:00、状态开放，均可在参考资料【实验室总览】中逐字找到依据；且50人为列表中最大容纳人数，直接回答'容量最大的实验室'。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中所有事实断言均可在参考资料的实验室总览板块找到对应依据，准确指出了容纳容量最大的实验室的相关信息，直接响应用户问题。"
+      }
+    },
+    {
+      "query": "容量最大的实验室",
+      "run": 2,
+      "answer": "根据实验室总览，容量最大的是**软件工程实验室**（信息楼 501），可容纳 **50 人**，状态为开放。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答称软件工程实验室可容纳50人且状态开放，该事实可在参考资料实验室总览中逐字核对（软件工程实验室…容纳50人）—开放；且50为列表最大值，比较结论可由显式数据直接推导，忠实且相关。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答所有事实断言均可在参考资料的实验室总览板块找到对应依据，直接准确回应用户关于容量最大的实验室的查询。"
+      }
+    },
+    {
+      "query": "容量最大的实验室",
+      "run": 3,
+      "answer": "根据实验室总览，容量最大的是**软件工程实验室**（信息楼 501），可容纳 **50 人**，开放时间为每天 08:00–21:00，状态为开放。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的容量（50人）、位置（信息楼501）、开放时间（08:00–21:00）及状态均可在参考资料【实验室总览】中找到依据，且直接回答了用户关于容量最大实验室的问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的所有事实断言均能在参考资料的实验室总览部分找到对应依据，直接准确回应了用户查询容量最大实验室的核心需求"
+      }
+    },
+    {
+      "query": "哪间实验室关门最晚",
+      "run": 1,
+      "answer": "根据实验室总览，关门最晚的是**人工智能实验室**和**大数据与云计算实验室**，两者都是每天 22:00 关门（并列最晚）。\n\n完整信息可到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答依据参考资料中实验室总览的显式开放时间列表，正确推导出人工智能实验室与大数据与云计算实验室均为22:00关门，并列最晚，事实断言有依据且直接回答了问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的所有事实断言均可在参考资料中找到对应依据，通过资料内明确的各实验室关门时间直接推导得出最晚关门的实验室，直接解答了用户问题。"
+      }
+    },
+    {
+      "query": "哪间实验室关门最晚",
+      "run": 2,
+      "answer": "根据实验室总览，关门最晚的是**人工智能实验室**（实验楼B 402）和**大数据与云计算实验室**（信息楼 601），均为每天 **22:00 关门**，在 10 间实验室中并列最晚。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答断言人工智能实验室和大数据与云计算实验室均22:00关门，经查参考资料中两实验室开放时间均为08:00-22:00，且总览列表中其他实验室关门时间均早于22:00，'并列最晚'可由显式列表数据直接推导，事实均有依据；回答直接回答了哪间实验室关门最晚的问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答依据参考资料中全部10间实验室的开放时间信息，直接推导得出关门最晚的两间实验室，如实回应了用户关于哪间实验室关门最晚的问题，所有事实断言均有对应资料依据。"
+      }
+    },
+    {
+      "query": "哪间实验室关门最晚",
+      "run": 3,
+      "answer": "根据实验室总览，关门最晚的是**人工智能实验室**（实验楼B 402）和**大数据与云计算实验室**（信息楼 601），两间都是每天 **22:00** 关门。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答断言人工智能实验室和大数据与云计算实验室22:00关门，均可在参考资料实验室总览中直接查到，属比较类结论且可由列表数据直接推导；直接回答了关门最晚的问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中所有事实断言均能在参考资料中找到对应依据，且直接明确解答了用户询问的关门最晚的实验室的问题，既忠实于参考资料又与用户问题高度相关。"
+      }
+    },
+    {
+      "query": "实验室总共有多少个",
+      "run": 1,
+      "answer": "实验室总共有 10 个，分别是：计算机组成原理实验室、计算机网络实验室、嵌入式系统实验室、人工智能实验室、软件工程实验室、物联网综合实验室、大数据与云计算实验室、数字电路实验室、网络安全实验室、机器人与智能控制实验室。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的'共10个'及所列10个实验室名称均可在参考资料【实验室总览】中逐一找到，忠实且有依据；回答直接针对用户'实验室总共有多少个'的问题作答，相关。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中关于实验室总数为10个及对应10个实验室的名称的所有表述均能在参考资料中找到依据，准确回应了用户询问实验室总数的问题"
+      }
+    },
+    {
+      "query": "实验室总共有多少个",
+      "run": 2,
+      "answer": "实验室总共有 10 个。完整列表请到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的核心事实断言“实验室总共有 10 个”在参考资料【实验室总览】中有明确依据（“共 10 个实验室”）；“完整列表请到实验室列表页面查看”属于页面引导语，按豁免规则不参与忠实度判定；回答直接回答了用户关于实验室总数的问题，相关。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的事实断言有参考资料明确支撑，直接准确回应了用户询问的实验室总数量问题"
+      }
+    },
+    {
+      "query": "实验室总共有多少个",
+      "run": 3,
+      "answer": "实验室总共有 10 个。完整列表可到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答直接给出实验室总数10个，与参考资料中'共 10 个实验室'一致；'完整列表请到页面查看'属操作指引，不参与事实判定。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的事实断言均能在参考资料中找到对应依据，直接准确答复了用户询问的实验室总数量的问题"
+      }
+    },
+    {
+      "query": "哪间实验室能坐的人最多",
+      "run": 1,
+      "answer": "根据实验室总览，容纳人数最多的是**软件工程实验室**（信息楼 501），可容纳 **50 人**。其余实验室容纳人数为：数字电路实验室 48 人、计算机网络实验室 45 人、计算机组成原理实验室 40 人、大数据与云计算实验室 40 人、物联网综合实验室 36 人、人工智能实验室 35 人、嵌入式系统实验室 30 人、网络安全实验室 30 人、机器人与智能控制实验室 24 人。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答基于实验室总览的显式容纳人数列表，正确推导出软件工程实验室50人为最大，所有数字均可在参考资料中定位。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中所有关于各实验室容纳人数的事实断言均可在参考资料的实验室总览部分找到明确依据，准确解答了用户询问的可容纳人数最多的实验室的问题，完全相关。"
+      }
+    },
+    {
+      "query": "哪间实验室能坐的人最多",
+      "run": 2,
+      "answer": "根据【实验室总览】，10 间实验室中容纳人数最多的是 **软件工程实验室（信息楼 501）**，可容纳 **50 人**。其次为数字电路实验室（48 人）、计算机网络实验室（45 人）。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的具体事实断言（软件工程实验室50人最多、数字电路48人、计算机网络45人）均可在【实验室总览】的显式列表中找到依据，且比较结论可由列表数据直接推导；回答直接解决了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中所有涉及实验室容纳人数的事实断言均可在参考资料的实验室总览列表中找到对应依据，直接准确找出了容纳人数最多的实验室，有效回应用户的问题。"
+      }
+    },
+    {
+      "query": "哪间实验室能坐的人最多",
+      "run": 3,
+      "answer": "根据实验室总览，容纳人数最多的是**软件工程实验室（信息楼 501）**，可容纳 **50 人**。\n\n完整信息可到实验室列表页面查看。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "软件工程实验室容纳50人，经资料列表数据比较确为最多，回答直接解决用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中关于容纳人数最多的是软件工程实验室、可容纳50人的表述，均可在参考资料的实验室总览部分找到明确依据，直接准确回应用户查询需求。"
+      }
+    },
+    {
+      "query": "哪间实验室关门最早",
+      "run": 1,
+      "answer": "根据实验室总览，**数字电路实验室（实验楼C 102）关门最早，每天 18:00 关门**。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答的结论（数字电路实验室18:00关门最早）可由参考资料中实验室总览的显式关门时间列表直接推导，且直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中提及的数字电路实验室每日18:00关门的信息可在参考资料中找到，该时间为所有列出的实验室中最早的关门时间，准确回应了用户的问题。"
+      }
+    },
+    {
+      "query": "哪间实验室关门最早",
+      "run": 2,
+      "answer": "关门最早的是数字电路实验室（实验楼C 102），每天 18:00 关门。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答断言数字电路实验室18:00关门，与参考资料一致；且参考资料列表中18:00为各实验室最晚关门时间中最早的，可直接推导为关门最早，直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的事实断言均有参考资料对应依据，直接准确回应了用户查询哪间实验室关门最早的问题。"
+      }
+    },
+    {
+      "query": "哪间实验室关门最早",
+      "run": 3,
+      "answer": "根据参考资料，**数字电路实验室（实验楼C 102）关门最早，18:00 关门**。\n\n其他实验室关门时间均晚于 18:00，例如机器人与智能控制实验室 19:00、嵌入式系统实验室 20:30 等。",
+      "ds": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答断言数字电路实验室18:00关门最早，资料中明确列出该时间且其他实验室关门时间均晚于18:00，比较结论可由列表直接推导，忠实且直接回答了用户问题。"
+      },
+      "db": {
+        "faithful": true,
+        "violation": "",
+        "relevant": true,
+        "reason": "回答中的所有事实断言均可在参考资料中找到对应依据，准确指出了关门最早的实验室，直接响应用户的查询需求。"
+      }
+    }
+  ]
+}

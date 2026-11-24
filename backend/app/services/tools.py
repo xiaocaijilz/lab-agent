@@ -119,6 +119,16 @@ DRAFT_BOOKING_DEF = {
                 "start_time": {"type": "string", "description": "开始时间，24 小时制 HH:mm；上午/下午/几点必须换算成具体时刻"},
                 "end_time": {"type": "string", "description": "结束时间，24 小时制 HH:mm"},
                 "remark": {"type": "string", "description": "备注，可选；只有用户明确提到时才填写"},
+                "assumption_note": {
+                    "type": "string",
+                    "description": (
+                        "假设说明，可选但强烈建议填：当用户提到多个对象而你只选了"
+                        "其中一个（如“示波器和逻辑分析仪一起约”但你只起草了示波器）、"
+                        "或你做了任何用户没明说的假设时，在这里写明，例如"
+                        "“你提到了示波器和逻辑分析仪，本草稿只包含示波器”。"
+                        "没有丢弃或假设时留空。"
+                    ),
+                },
             },
             "required": ["lab_id", "date", "start_time", "end_time"],
         },
@@ -336,6 +346,12 @@ async def execute_tool(
             payload["equipment_id"] = arguments["equipment_id"]
         if arguments.get("remark"):
             payload["remark"] = arguments["remark"]
+        # ⑩·续7 A05 加固（2026-11-24）：模型静默丢弃用户提到的其他对象时，
+        # 把"假设说明"显式带进草稿——前端确认框醒目展示，用户不用细看也能
+        # 发现"你提到了 A 和 B，本草稿只包含 A"。代码级字段 + 前端展示，
+        # 不依赖模型自觉（模型漏填时字段缺省，确认框照常显示草稿内容）
+        if arguments.get("assumption_note"):
+            payload["assumption_note"] = arguments["assumption_note"]
         if not precheck.get("available"):
             # 预检不通过：把"必须转述原因"的指令直接写进工具返回值——
             # 提示词里这条规则模型遵守率只有约 1/3（④ 评测 S4 三跑两挂，

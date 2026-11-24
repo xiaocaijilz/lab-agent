@@ -159,6 +159,20 @@ def retrieve(query: str, top_k: int) -> list[tuple[str, str]]:
     try:
         if not _ensure_init():
             return []
+        # 内存缓存守卫（2026-11-24，代码级根治第三次踩坑）：独立脚本/新进程
+        # 直接调 retrieve 时 _all_docs 为空——boost（名字/聚合/人工文档）全部
+        # 静默失效，检索名单残缺，评测上下文失真（三次误判"检索漏召回"都源于
+        # 此）。空缓存时自动从 DB 重建，脚本不再依赖"记得先 refresh_cache"。
+        if not _all_docs:
+            try:
+                from app.database import SessionLocal
+                from app.knowledge import builders
+                from app.models import Lab, Equipment
+                with SessionLocal() as _s:
+                    refresh_cache(builders.build_all_docs(_s.query(Lab).all(),
+                                                          _s.query(Equipment).all()))
+            except Exception:  # noqa: BLE001
+                pass  # 守卫失败不影响向量检索主路径（无 boost 兜底）
         total = _collection.count()
         if total == 0:
             return []

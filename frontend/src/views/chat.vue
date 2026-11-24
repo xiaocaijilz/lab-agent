@@ -228,6 +228,12 @@ function handleConfirmBooking(payload) {
   const message = h('div', { style: 'line-height: 1.8' }, [
     h('div', 'AI 已为你起草以下预约，确认后才会真正提交：'),
     h('div', { style: 'margin-top: 8px; color: #606266' }, desc.map((d) => h('div', d))),
+    // ⑩·续7 A05 加固：模型丢弃用户提到的其他对象时，假设说明醒目展示
+    // （"你提到了 A 和 B，本草稿只包含 A"）——静默丢失变可见披露
+    payload.assumption_note
+      ? h('div', { style: 'margin-top: 8px; color: #e6a23c; font-weight: 600' },
+          `注意：${payload.assumption_note}`)
+      : null,
     payload.precheck?.available
       ? h('div', { style: 'margin-top: 8px; color: #67c23a' }, '预检：当前可预约 ✓')
       : null,
