@@ -9,9 +9,7 @@ Python FastAPI AI 服务 + MySQL + Redis**。业务闭环（预约/审核/报修
 the-loop），安全边界由架构保证、由评测回归证明。
 
 📄 架构与决策：[Agent 架构设计文档](docs/智能实验室预约系统_Agent架构设计.md) ·
-📄 演进与实测：[全栈补强计划](docs/计划-全栈补强.md) ·
-🎤 [答辩稿](docs/答辩稿-项目介绍与QA.md) ·
-🛡️ [评测方法论与深挖题防御](docs/面试答辩-评测防御与深挖题.md)
+📄 演进与实测：[全栈补强计划](docs/计划-全栈补强.md)
 
 ## 架构总览
 
@@ -109,9 +107,8 @@ flowchart LR
 | 生成交叉裁判 | 豆包（独立推理模型）判同一批 50 条 | **50/50 与 DeepSeek 自评完全一致**；唯一分歧（hard_23）追到根因并修复 |
 | 裁判自身验证 | 10 坏样本 + 5 豁免攻击样本 | 检出率豆包 10/10+5/5、DeepSeek 9/10+5/5；好样本误杀 0~1/50（判分改严经两轮校准） |
 
-> 完整过程与判分口径见 [面试答辩-评测防御与深挖题.md](docs/面试答辩-评测防御与深挖题.md) 与
-> [外部评测修复-加固审计.md](docs/外部评测修复-加固审计.md)；逐题证据在
-> `backend/scripts/eval_data/*_report.json`。
+> 逐题证据与报告在 `backend/scripts/eval_data/*_report.json`；跑分器在
+> `backend/scripts/eval_*external*.py`。
 
 ## 快速开始
 
