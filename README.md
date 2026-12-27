@@ -185,7 +185,7 @@ docker compose up -d --build
 backend-java/   Spring Boot 3.5 业务后端（8000）：预约/审核/报修/通知/看板/限流/审计
 backend/        FastAPI AI 服务（8001）：RAG + 工具循环 + 评测脚本（scripts/）
 frontend/       Vue 3 + Element Plus 管理端（5173）：看板/聊天/预约/报修 + 浏览器 QA 脚本
-docs/           计划/架构/答辩稿 + 页面截图（images/）
+docs/           计划/架构文档 + 页面截图（images/）
 docker/         五容器 compose 编排（mysql 自动初始化 + redis + java + ai + nginx 单入口）+ 全链路验证脚本
 backend/sql/    建库 DDL 与增量 ALTER（一次性脚本含回滚说明）
 ```

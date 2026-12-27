@@ -28,3 +28,6 @@ backend/models/
 # Docker 本地编排（.env 含密钥）
 /.env
 backend/wheels/
+# 备考材料（仅本地保留，不入公开仓库）
+docs/答辩稿-项目介绍与QA.md
+docs/面试答辩-评测防御与深挖题.md
