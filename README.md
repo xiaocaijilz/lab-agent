@@ -113,8 +113,8 @@ flowchart LR
 ## 快速开始
 
 ```bash
-# 1. 数据库：MySQL 8（root 密码见 application.yml），执行 backend/sql/ 下建库脚本
-# 2. Redis：本机或局域网 192.168.72.200:6379（挂了会熔断降级，不阻塞启动）
+# 1. 数据库：MySQL 8（连接信息见 application.yml，不对外公开），执行 backend/sql/ 下建库脚本
+# 2. Redis：连接地址见 application.yml（挂掉会熔断降级，不阻塞启动）
 
 # 3. 后端 Java（8000）
 cd backend-java
@@ -132,8 +132,8 @@ cd ../frontend && npm install && npm run dev
 
 | 角色 | 账号 | 密码 |
 | --- | --- | --- |
-| 学生 | `stu1018` | `Vtest123456` |
-| 管理员 | `admin_test_1020` | `Vtest123456` |
+| 学生 | `stu1018` | 见 `docker/mysql/init.sql` 种子定义（演示用，真实部署前请修改或删除演示账号） |
+| 管理员 | `admin_test_1020` | 同上 |
 
 ### 日常开发工作流（改代码/改数据怎么办）
 
@@ -144,7 +144,7 @@ cd ../frontend && npm install && npm run dev
 | 前端代码 | `cd frontend && npm run build` → `docker compose up -d --build web` | 宿主机构建 dist（容器内 npm 不可靠，实测踩坑） |
 | compose / 环境变量 | `docker compose up -d` | 重新应用配置 |
 | 表结构 / 种子 | 改 `backend/sql/` 或重跑 `docker/assemble_mysql_init.py` → `docker compose down -v && docker compose up -d` | `-v` 清数据卷重新初始化 |
-| 数据 | Navicat/DBeaver 连 `127.0.0.1:13306`（root/123456）或 `docker exec -it lab--agent-mysql-1 mysql -uroot -p` | docker 库与本机 3306 开发库是两套数据 |
+| 数据 | Navicat/DBeaver 连 `127.0.0.1:13306`（账号密码见 compose .env）或 `docker exec -it lab--agent-mysql-1 mysql -uroot -p` | docker 库与本机 3306 开发库是两套数据 |
 
 **调试期建议**：高频改代码用本地三件套（vite 热重载 + 8000/8001，见快速开始），
 改完验证过再进 Docker（Docker 是"发布形态"）。改完代码先跑对应回归：
